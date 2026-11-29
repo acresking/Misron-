@@ -1,8 +1,12 @@
 package com.smshive.app.ui.screens
 
-import androidx.compose.animation.animateContentSize
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -18,12 +22,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
@@ -46,6 +52,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -56,22 +63,20 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,9 +86,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.smshive.app.data.model.SimInfo
 import com.smshive.app.data.model.ThreadSummary
 import com.smshive.app.ui.InboxFilter
@@ -93,12 +104,12 @@ import java.util.Locale
 import kotlin.math.abs
 
 private val avatarPalettes = listOf(
-    listOf(Color(0xFF0EA5E9), Color(0xFF6366F1)),
-    listOf(Color(0xFF10B981), Color(0xFF059669)),
-    listOf(Color(0xFFF59E0B), Color(0xFFEF4444)),
-    listOf(Color(0xFFEC4899), Color(0xFF8B5CF6)),
-    listOf(Color(0xFF06B6D4), Color(0xFF3B82F6)),
-    listOf(Color(0xFF84CC16), Color(0xFF10B981))
+    listOf(Color(0xFF1A73E8), Color(0xFF4285F4)),
+    listOf(Color(0xFF1E8E3E), Color(0xFF34A853)),
+    listOf(Color(0xFFE37400), Color(0xFFFBBC04)),
+    listOf(Color(0xFFD93025), Color(0xFFEA4335)),
+    listOf(Color(0xFF8430CE), Color(0xFFA142F4)),
+    listOf(Color(0xFF007B83), Color(0xFF24C1E0))
 )
 
 fun avatarGradientFor(key: String): Brush {
@@ -110,6 +121,7 @@ fun avatarGradientFor(key: String): Brush {
 @Composable
 fun InboxScreen(
     threads: List<ThreadSummary>,
+    isLoadingThreads: Boolean,
     sims: List<SimInfo>,
     selectedIds: Set<Long>,
     searchQuery: String,
@@ -117,6 +129,10 @@ fun InboxScreen(
     isDefaultSms: Boolean,
     dismissDefaultSmsBanner: Boolean,
     hasPermissions: Boolean,
+    userName: String,
+    userAvatarEmoji: String,
+    userPhotoUri: String,
+    onSaveUserProfile: (name: String, emoji: String, photoUri: String) -> Unit,
     onRequestPermissions: () -> Unit,
     onRequestDefaultSms: () -> Unit,
     onDismissDefaultSmsBanner: () -> Unit,
@@ -145,6 +161,9 @@ fun InboxScreen(
     onEmptyTrash: () -> Unit,
     onDeleteThread: (Long) -> Unit
 ) {
+    val context = LocalContext.current
+    var showProfileDialog by remember { mutableStateOf(false) }
+
     val totalUnread = remember(threads) {
         threads.filter { !it.isVaulted && !it.isArchived && !it.isSpam && !it.isTrashed }.sumOf { it.unreadCount }
     }
@@ -179,6 +198,17 @@ fun InboxScreen(
 
     val selectionMode = selectedIds.isNotEmpty()
 
+    val userBitmap = remember(userPhotoUri) {
+        if (userPhotoUri.isNotBlank()) {
+            runCatching {
+                context.contentResolver.openInputStream(Uri.parse(userPhotoUri))?.use {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                    BitmapFactory.decodeStream(it, null, opts)?.asImageBitmap()
+                }
+            }.getOrNull()
+        } else null
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -193,10 +223,7 @@ fun InboxScreen(
                         }
                     },
                     title = {
-                        Text(
-                            "${selectedIds.size} נבחרו",
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text("${selectedIds.size} נבחרו", fontWeight = FontWeight.Bold)
                     },
                     actions = {
                         IconButton(onClick = { onSelectAllVisible(filteredThreads.map { it.threadId }) }) {
@@ -214,55 +241,111 @@ fun InboxScreen(
                     }
                 )
             } else {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
-                    ),
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                // Google Messages Pill Search Bar Header
+                Surface(
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = if (totalUnread > 0) "חיפוש ב-מִסְרוֹן ($totalUnread חדש)" else "חיפוש ב-מִסְרוֹן",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = onSearchChange,
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 16.sp
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onSearchChange("") }) {
+                                    Icon(Icons.Default.Close, contentDescription = "נקה")
+                                }
+                            } else {
+                                if (totalUnread > 0) {
+                                    IconButton(onClick = onMarkAllRead) {
+                                        Icon(
+                                            Icons.Default.DoneAll,
+                                            contentDescription = "סמן הכל כנקרא",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = onVaultClick) {
+                                    Icon(
+                                        Icons.Default.Lock,
+                                        contentDescription = "כספת פרטית",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = onSettingsClick) {
+                                    Icon(
+                                        Icons.Default.Settings,
+                                        contentDescription = "הגדרות",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            // User Profile Avatar Pill
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.primary),
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .clickable { showProfileDialog = true },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    Icons.Default.Forum,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                if (userBitmap != null) {
+                                    Image(
+                                        bitmap = userBitmap,
+                                        contentDescription = "פרופיל",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Text(
+                                        text = userAvatarEmoji.ifBlank { userName.take(1).ifBlank { "מ" } },
+                                        fontSize = 16.sp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    "מִסְרוֹן",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (totalUnread > 0) "$totalUnread הודעות שלא נקראו" else "הודעות מאובטחות • RCS / SMS",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        if (totalUnread > 0) {
-                            IconButton(onClick = onMarkAllRead) {
-                                Icon(Icons.Default.DoneAll, contentDescription = "סמן הכל כנקרא")
-                            }
-                        }
-                        IconButton(onClick = onVaultClick) {
-                            Icon(Icons.Default.Lock, contentDescription = "כספת פרטית")
-                        }
-                        IconButton(onClick = onSettingsClick) {
-                            Icon(Icons.Default.Settings, contentDescription = "הגדרות")
                         }
                     }
-                )
+                }
             }
         },
         floatingActionButton = {
@@ -283,42 +366,9 @@ fun InboxScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Sleek Search Pill
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchChange,
-                placeholder = {
-                    Text(
-                        "חיפוש בהודעות, אנשי קשר או קודי אימות...",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                },
-                singleLine = true,
-                leadingIcon = {
-                    Icon(
-                        Icons.Default.Search,
-                        null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchChange("") }) {
-                            Icon(Icons.Default.Close, contentDescription = "נקה")
-                        }
-                    }
-                },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(24.dp)
-            )
+            if (isLoadingThreads) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
 
             if (!hasPermissions) {
                 SetupBanner(
@@ -343,17 +393,16 @@ fun InboxScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     sims.forEach { sim ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -363,18 +412,14 @@ fun InboxScreen(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text(
-                                    sim.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Text(sim.label, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
                 }
             }
 
-            // Smart Category Filter Chips
+            // Google Messages style compact filter chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -402,18 +447,14 @@ fun InboxScreen(
                     selected = activeFilter == InboxFilter.OTP,
                     onClick = { onFilterChange(InboxFilter.OTP) },
                     label = { Text(if (otpCount > 0) "קודי OTP ($otpCount)" else "קודי OTP") },
-                    leadingIcon = {
-                        Icon(Icons.Default.VerifiedUser, null, modifier = Modifier.size(16.dp))
-                    },
+                    leadingIcon = { Icon(Icons.Default.VerifiedUser, null, modifier = Modifier.size(16.dp)) },
                     colors = chipColors
                 )
                 FilterChip(
                     selected = activeFilter == InboxFilter.SPAM,
                     onClick = { onFilterChange(InboxFilter.SPAM) },
                     label = { Text(if (spamCount > 0) "ספאם ($spamCount)" else "ספאם") },
-                    leadingIcon = {
-                        Icon(Icons.Default.Shield, null, modifier = Modifier.size(16.dp))
-                    },
+                    leadingIcon = { Icon(Icons.Default.Shield, null, modifier = Modifier.size(16.dp)) },
                     colors = chipColors
                 )
                 FilterChip(
@@ -426,9 +467,7 @@ fun InboxScreen(
                     selected = activeFilter == InboxFilter.TRASH,
                     onClick = { onFilterChange(InboxFilter.TRASH) },
                     label = { Text(if (trashCount > 0) "סל מחזור ($trashCount)" else "סל מחזור") },
-                    leadingIcon = {
-                        Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp))
-                    },
+                    leadingIcon = { Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp)) },
                     colors = chipColors
                 )
             }
@@ -446,20 +485,14 @@ fun InboxScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Button(
-                        onClick = onEmptyTrash,
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
+                    Button(onClick = onEmptyTrash, shape = RoundedCornerShape(12.dp)) {
                         Text("רוקן סל מחזור")
                     }
                 }
             }
 
-            if (filteredThreads.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
+            if (filteredThreads.isEmpty() && !isLoadingThreads) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
                             Icons.Default.Forum,
@@ -478,81 +511,93 @@ fun InboxScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(bottom = 84.dp)
                 ) {
-                    items(filteredThreads, key = { "thread_${it.threadId}_${it.isArchived}_${it.isTrashed}" }) { thread ->
-                        val dismissState = rememberSwipeToDismissBoxState(
-                            confirmValueChange = { it != SwipeToDismissBoxValue.Settled }
+                    items(filteredThreads, key = { "thread_${it.threadId}" }) { thread ->
+                        ThreadRowItem(
+                            thread = thread,
+                            sims = sims,
+                            isSelected = thread.threadId in selectedIds,
+                            onClick = {
+                                if (selectionMode) onToggleSelectThread(thread.threadId)
+                                else onThreadClick(thread)
+                            },
+                            onLongClick = { onToggleSelectThread(thread.threadId) },
+                            onCopyOtp = { thread.detectedOtp?.let(onCopyOtp) },
+                            onTogglePin = { onTogglePin(thread) },
+                            onToggleArchive = { onToggleArchive(thread) },
+                            onToggleVault = { onToggleVault(thread) },
+                            onToggleBlock = { onToggleBlock(thread) },
+                            onToggleSpam = { onToggleSpam(thread) },
+                            onMarkRead = { onMarkThreadRead(thread) },
+                            onMoveToTrash = { onMoveToTrash(thread) },
+                            onRestoreFromTrash = { onRestoreFromTrash(thread) },
+                            onDelete = { onDeleteThread(thread.threadId) }
                         )
-                        LaunchedEffect(dismissState.currentValue) {
-                            when (dismissState.currentValue) {
-                                SwipeToDismissBoxValue.StartToEnd -> {
-                                    onToggleArchive(thread)
-                                    dismissState.snapTo(SwipeToDismissBoxValue.Settled)
-                                }
-                                SwipeToDismissBoxValue.EndToStart -> {
-                                    if (thread.isTrashed) {
-                                        onDeleteThread(thread.threadId)
-                                    } else {
-                                        onMoveToTrash(thread)
-                                    }
-                                    dismissState.snapTo(SwipeToDismissBoxValue.Settled)
-                                }
-                                SwipeToDismissBoxValue.Settled -> {}
-                            }
-                        }
-                        SwipeToDismissBox(
-                            state = dismissState,
-                            backgroundContent = {
-                                val dir = dismissState.dismissDirection
-                                val isDelete = dir == SwipeToDismissBoxValue.EndToStart
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(
-                                            if (isDelete) MaterialTheme.colorScheme.errorContainer
-                                            else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                                        )
-                                        .padding(horizontal = 20.dp),
-                                    contentAlignment = if (isDelete) Alignment.CenterEnd else Alignment.CenterStart
-                                ) {
-                                    Icon(
-                                        imageVector = if (isDelete) Icons.Default.Delete else Icons.Default.Archive,
-                                        contentDescription = if (isDelete) "מחיקה לסל מחזור" else "ארכיון",
-                                        tint = if (isDelete) MaterialTheme.colorScheme.onErrorContainer
-                                        else MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                            }
-                        ) {
-                            ThreadRowCard(
-                                thread = thread,
-                                sims = sims,
-                                isSelected = thread.threadId in selectedIds,
-                                onClick = {
-                                    if (selectionMode) onToggleSelectThread(thread.threadId)
-                                    else onThreadClick(thread)
-                                },
-                                onLongClick = { onToggleSelectThread(thread.threadId) },
-                                onCopyOtp = { thread.detectedOtp?.let(onCopyOtp) },
-                                onTogglePin = { onTogglePin(thread) },
-                                onToggleArchive = { onToggleArchive(thread) },
-                                onToggleVault = { onToggleVault(thread) },
-                                onToggleBlock = { onToggleBlock(thread) },
-                                onToggleSpam = { onToggleSpam(thread) },
-                                onMarkRead = { onMarkThreadRead(thread) },
-                                onMoveToTrash = { onMoveToTrash(thread) },
-                                onRestoreFromTrash = { onRestoreFromTrash(thread) },
-                                onDelete = { onDeleteThread(thread.threadId) }
-                            )
-                        }
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f),
+                            modifier = Modifier.padding(start = 76.dp, end = 16.dp)
+                        )
                     }
-                    item { Spacer(Modifier.height(72.dp)) }
                 }
             }
         }
+    }
+
+    if (showProfileDialog) {
+        var nameInput by remember(userName) { mutableStateOf(userName) }
+        var emojiInput by remember(userAvatarEmoji) { mutableStateOf(userAvatarEmoji) }
+        var photoInput by remember(userPhotoUri) { mutableStateOf(userPhotoUri) }
+        val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+            if (uri != null) photoInput = uri.toString()
+        }
+
+        AlertDialog(
+            onDismissRequest = { showProfileDialog = false },
+            title = { Text("הפרופיל שלי ב-מִסְרוֹן", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text("השם שלך") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("בחר אייקון / אימוג'י:", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("😎", "🦊", "🦁", "🚀", "💎", "⚡", "🛡️", "🌟").forEach { em ->
+                            FilterChip(
+                                selected = emojiInput == em && photoInput.isBlank(),
+                                onClick = {
+                                    emojiInput = em
+                                    photoInput = ""
+                                },
+                                label = { Text(em, fontSize = 18.sp) }
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { photoPicker.launch("image/*") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (photoInput.isNotBlank()) "תמונה נבחרה (לחץ להחלפה)" else "בחר תמונת פרופיל מהגלריה")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onSaveUserProfile(nameInput, emojiInput, photoInput)
+                    showProfileDialog = false
+                }) { Text("שמור") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showProfileDialog = false }) { Text("ביטול") }
+            }
+        )
     }
 }
 
@@ -571,7 +616,6 @@ private fun SetupBanner(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
         ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
         shape = RoundedCornerShape(18.dp)
     ) {
         Row(
@@ -589,11 +633,7 @@ private fun SetupBanner(
             }
             if (onDismiss != null) {
                 IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = "סגור",
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Default.Close, contentDescription = "סגור", modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -602,7 +642,7 @@ private fun SetupBanner(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ThreadRowCard(
+private fun ThreadRowItem(
     thread: ThreadSummary,
     sims: List<SimInfo>,
     isSelected: Boolean,
@@ -625,257 +665,224 @@ private fun ThreadRowCard(
             ?.let { "SIM ${it.slotIndex + 1}" }
     } else null
 
-    Card(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize()
-            .clip(RoundedCornerShape(20.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        colors = CardDefaults.cardColors(
-            containerColor = when {
-                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
-                thread.unreadCount > 0 -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
-                else -> MaterialTheme.colorScheme.surface
-            }
-        ),
-        border = BorderStroke(
-            width = if (isSelected) 1.5.dp else 1.dp,
-            color = when {
-                isSelected -> MaterialTheme.colorScheme.primary
-                thread.unreadCount > 0 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-            }
-        ),
-        shape = RoundedCornerShape(20.dp)
+            .background(
+                when {
+                    isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    thread.unreadCount > 0 -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    else -> Color.Transparent
+                }
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(
+                    if (thread.isSpam) {
+                        Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFB91C1C)))
+                    } else {
+                        avatarGradientFor(thread.address)
+                    }
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            // Avatar
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (thread.isSpam) {
-                            Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFB91C1C)))
-                        } else {
-                            avatarGradientFor(thread.address)
-                        }
-                    ),
-                contentAlignment = Alignment.Center
+            if (isSelected) {
+                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color.White)
+            } else if (thread.isSpam) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = Color.White)
+            } else {
+                Text(
+                    text = thread.displayTitle.take(1).uppercase(),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        }
+
+        Spacer(Modifier.width(14.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (isSelected) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color.White)
-                } else if (thread.isSpam) {
-                    Icon(Icons.Default.Warning, contentDescription = null, tint = Color.White)
-                } else {
-                    Text(
-                        text = thread.displayTitle.take(1).uppercase(),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium
+                Text(
+                    text = thread.displayTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (thread.unreadCount > 0) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (thread.isPinned) {
+                    Icon(
+                        Icons.Default.PushPin,
+                        contentDescription = "מוצמד",
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.primary
                     )
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    text = formatTimestamp(thread.timestamp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (thread.unreadCount > 0) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (thread.unreadCount > 0) FontWeight.Bold else FontWeight.Normal
+                )
+            }
+
+            Spacer(Modifier.height(2.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = thread.snippet,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (thread.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (thread.unreadCount > 0) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                if (thread.unreadCount > 0) {
+                    Spacer(Modifier.width(8.dp))
+                    Badge(containerColor = MaterialTheme.colorScheme.primary) {
+                        Text(
+                            thread.unreadCount.toString(),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
-            Spacer(Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
+            if (thread.detectedOtp != null || simLabel != null || thread.isSpam) {
+                Spacer(Modifier.height(6.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = thread.displayTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (thread.unreadCount > 0) FontWeight.ExtraBold else FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (thread.isPinned) {
-                        Icon(
-                            Icons.Default.PushPin,
-                            contentDescription = "מוצמד",
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(4.dp))
+                    if (thread.detectedOtp != null && !thread.isSpam) {
+                        Surface(
+                            onClick = onCopyOtp,
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    "העתק קוד: ${thread.detectedOtp}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
                     }
-                    Text(
-                        text = formatTimestamp(thread.timestamp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (thread.unreadCount > 0) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        fontWeight = if (thread.unreadCount > 0) FontWeight.Bold else FontWeight.Normal
-                    )
-                }
-
-                Spacer(Modifier.height(3.dp))
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = thread.snippet,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (thread.unreadCount > 0) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    if (thread.unreadCount > 0) {
-                        Spacer(Modifier.width(8.dp))
-                        Badge(containerColor = MaterialTheme.colorScheme.primary) {
+                    if (simLabel != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
                             Text(
-                                thread.unreadCount.toString(),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                fontWeight = FontWeight.Bold
+                                simLabel,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    if (thread.isSpam) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                "ספאם",
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
                 }
-
-                if (thread.detectedOtp != null || simLabel != null || thread.isSpam) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (thread.detectedOtp != null && !thread.isSpam) {
-                            Surface(
-                                onClick = onCopyOtp,
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Default.ContentCopy,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(13.dp),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        "העתק קוד: ${thread.detectedOtp}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            }
-                        }
-                        if (simLabel != null) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    simLabel,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        if (thread.isSpam) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.18f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Default.Warning,
-                                        null,
-                                        modifier = Modifier.size(12.dp),
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        "ספאם / פישינג",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
+        }
 
-            Box {
-                IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "אפשרויות")
+        Box {
+            IconButton(onClick = { menuOpen = true }) {
+                Icon(Icons.Default.MoreVert, contentDescription = "אפשרויות", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                if (thread.unreadCount > 0) {
+                    DropdownMenuItem(
+                        text = { Text("סמן כנקרא") },
+                        leadingIcon = { Icon(Icons.Default.DoneAll, null) },
+                        onClick = { menuOpen = false; onMarkRead() }
+                    )
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    if (thread.unreadCount > 0) {
-                        DropdownMenuItem(
-                            text = { Text("סמן כנקרא") },
-                            leadingIcon = { Icon(Icons.Default.DoneAll, null) },
-                            onClick = { menuOpen = false; onMarkRead() }
-                        )
-                    }
-                    if (thread.isTrashed) {
-                        DropdownMenuItem(
-                            text = { Text("שחזר שיחה") },
-                            leadingIcon = { Icon(Icons.Default.RestoreFromTrash, null) },
-                            onClick = { menuOpen = false; onRestoreFromTrash() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("מחק לצמיתות", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
-                            onClick = { menuOpen = false; onDelete() }
-                        )
-                    } else {
-                        DropdownMenuItem(
-                            text = { Text(if (thread.isPinned) "בטל הצמדה" else "הצמד שיחה") },
-                            leadingIcon = { Icon(Icons.Default.PushPin, null) },
-                            onClick = { menuOpen = false; onTogglePin() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (thread.isArchived) "הוצא מארכיון" else "העבר לארכיון") },
-                            leadingIcon = { Icon(Icons.Default.Archive, null) },
-                            onClick = { menuOpen = false; onToggleArchive() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("העבר לכספת הפרטית") },
-                            leadingIcon = { Icon(Icons.Default.Lock, null) },
-                            onClick = { menuOpen = false; onToggleVault() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (thread.isSpam) "סמן כלא ספאם" else "דווח כספאם") },
-                            leadingIcon = { Icon(Icons.Default.Report, null) },
-                            onClick = { menuOpen = false; onToggleSpam() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (thread.isBlocked) "בטל חסימה" else "חסום שולח") },
-                            leadingIcon = { Icon(Icons.Default.Block, null) },
-                            onClick = { menuOpen = false; onToggleBlock() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("העבר לסל מחזור", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
-                            onClick = { menuOpen = false; onMoveToTrash() }
-                        )
-                    }
+                if (thread.isTrashed) {
+                    DropdownMenuItem(
+                        text = { Text("שחזר שיחה") },
+                        leadingIcon = { Icon(Icons.Default.RestoreFromTrash, null) },
+                        onClick = { menuOpen = false; onRestoreFromTrash() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("מחק לצמיתות", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { menuOpen = false; onDelete() }
+                    )
+                } else {
+                    DropdownMenuItem(
+                        text = { Text(if (thread.isPinned) "בטל הצמדה" else "הצמד שיחה") },
+                        leadingIcon = { Icon(Icons.Default.PushPin, null) },
+                        onClick = { menuOpen = false; onTogglePin() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (thread.isArchived) "הוצא מארכיון" else "העבר לארכיון") },
+                        leadingIcon = { Icon(Icons.Default.Archive, null) },
+                        onClick = { menuOpen = false; onToggleArchive() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("העבר לכספת הפרטית") },
+                        leadingIcon = { Icon(Icons.Default.Lock, null) },
+                        onClick = { menuOpen = false; onToggleVault() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (thread.isSpam) "סמן כלא ספאם" else "דווח כספאם") },
+                        leadingIcon = { Icon(Icons.Default.Report, null) },
+                        onClick = { menuOpen = false; onToggleSpam() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (thread.isBlocked) "בטל חסימה" else "חסום שולח") },
+                        leadingIcon = { Icon(Icons.Default.Block, null) },
+                        onClick = { menuOpen = false; onToggleBlock() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("העבר לסל מחזור", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { menuOpen = false; onMoveToTrash() }
+                    )
                 }
             }
         }

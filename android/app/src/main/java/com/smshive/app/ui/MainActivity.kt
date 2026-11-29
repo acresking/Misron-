@@ -140,6 +140,7 @@ private fun MisronRoot(
 ) {
     val settings by vm.settings.collectAsState()
     val threads by vm.threads.collectAsState()
+    val isLoadingThreads by vm.isLoadingThreads.collectAsState()
     val sims by vm.sims.collectAsState()
     val contacts by vm.contacts.collectAsState()
     val selectedThreadIds by vm.selectedThreadIds.collectAsState()
@@ -208,6 +209,7 @@ private fun MisronRoot(
     when (currentScreen) {
         Screen.INBOX -> InboxScreen(
             threads = threads,
+            isLoadingThreads = isLoadingThreads,
             sims = sims,
             selectedIds = selectedThreadIds,
             searchQuery = searchQuery,
@@ -215,6 +217,10 @@ private fun MisronRoot(
             isDefaultSms = isDefaultSms,
             dismissDefaultSmsBanner = settings.dismissDefaultSmsBanner,
             hasPermissions = hasPermissions,
+            userName = settings.userName,
+            userAvatarEmoji = settings.userAvatarEmoji,
+            userPhotoUri = settings.userPhotoUri,
+            onSaveUserProfile = vm::setUserProfile,
             onRequestPermissions = {
                 if (askedOnce && !shouldShowRationale(Manifest.permission.READ_SMS)) {
                     onOpenAppSettings()
@@ -238,7 +244,7 @@ private fun MisronRoot(
                 activeAddress = t.address
                 activeTitle = t.displayTitle
                 activeSubId = t.preferredSubId ?: t.subscriptionId
-                vm.openThread(t.threadId)
+                vm.openThread(t.threadId, t.address)
                 currentScreen = Screen.CHAT
             },
             onNewMessageClick = {
@@ -266,7 +272,7 @@ private fun MisronRoot(
         Screen.CHAT -> ChatScreen(
             title = activeTitle,
             address = activeAddress,
-            messages = if (activeThreadId > 0) messages else emptyList(),
+            messages = if (activeThreadId != 0L) messages else emptyList(),
             sims = sims,
             contacts = contacts,
             initialSubId = activeSubId,
@@ -280,19 +286,23 @@ private fun MisronRoot(
             },
             onSend = { addr, body, subId ->
                 vm.sendSms(addr, body, subId) { newThreadId ->
-                    if (activeThreadId <= 0 && newThreadId > 0) {
-                        activeThreadId = newThreadId
-                        activeAddress = addr
-                        activeTitle = addr
+                    if (activeThreadId == 0L || activeThreadId == -1L) {
+                        if (newThreadId != 0L) {
+                            activeThreadId = newThreadId
+                            activeAddress = addr
+                            activeTitle = addr
+                        }
                     }
                 }
             },
             onSendAttachment = { addr, body, mediaUri, mimeType, subId ->
                 vm.sendRichAttachment(addr, body, mediaUri, mimeType, subId) { newThreadId ->
-                    if (activeThreadId <= 0 && newThreadId > 0) {
-                        activeThreadId = newThreadId
-                        activeAddress = addr
-                        activeTitle = addr
+                    if (activeThreadId == 0L || activeThreadId == -1L) {
+                        if (newThreadId != 0L) {
+                            activeThreadId = newThreadId
+                            activeAddress = addr
+                            activeTitle = addr
+                        }
                     }
                 }
             },
@@ -300,7 +310,7 @@ private fun MisronRoot(
             onCopyOtp = vm::copyOtp,
             onCopyMessage = vm::copyText,
             onDeleteMessage = { msgId ->
-                if (activeThreadId > 0) vm.deleteMessage(msgId, activeThreadId)
+                if (activeThreadId != 0L) vm.deleteMessage(msgId, activeThreadId)
             },
             onUseTemplate = vm::useTemplate,
             onChangeAppearance = vm::setChatAppearance
@@ -334,7 +344,7 @@ private fun MisronRoot(
                 activeAddress = t.address
                 activeTitle = t.displayTitle
                 activeSubId = t.preferredSubId ?: t.subscriptionId
-                vm.openThread(t.threadId)
+                vm.openThread(t.threadId, t.address)
                 currentScreen = Screen.CHAT
             },
             onRemoveFromVault = vm::toggleVault

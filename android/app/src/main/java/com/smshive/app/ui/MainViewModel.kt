@@ -70,6 +70,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _threads = MutableStateFlow<List<ThreadSummary>>(emptyList())
     val threads: StateFlow<List<ThreadSummary>> = _threads.asStateFlow()
 
+    private val _isLoadingThreads = MutableStateFlow(true)
+    val isLoadingThreads: StateFlow<Boolean> = _isLoadingThreads.asStateFlow()
+
     private val _sims = MutableStateFlow<List<SimInfo>>(emptyList())
     val sims: StateFlow<List<SimInfo>> = _sims.asStateFlow()
 
@@ -139,10 +142,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _sims.value = simRepo.getActiveSims()
             val cfg = prefs.settings.first()
+            if (_threads.value.isEmpty()) {
+                _isLoadingThreads.value = true
+                // Stage 1: Fast initial paint (last 250 messages -> <150ms)
+                _threads.value = smsRepo.loadThreads(
+                    detectOtp = cfg.otpAutoDetect,
+                    spamShieldEnabled = cfg.spamShieldEnabled,
+                    maxRowsToScan = 250
+                )
+                _isLoadingThreads.value = false
+            }
+            // Stage 2: Full history sync in background
             _threads.value = smsRepo.loadThreads(
                 detectOtp = cfg.otpAutoDetect,
-                spamShieldEnabled = cfg.spamShieldEnabled
+                spamShieldEnabled = cfg.spamShieldEnabled,
+                maxRowsToScan = Int.MAX_VALUE
             )
+            _isLoadingThreads.value = false
             if (_contacts.value.isEmpty()) {
                 _contacts.value = smsRepo.loadContacts()
             }
@@ -194,13 +210,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeFilter.value = filter
     }
 
-    fun openThread(threadId: Long) {
+    fun openThread(threadId: Long, addressHint: String = "") {
         activeObservedThreadId = threadId
         viewModelScope.launch {
             val cfg = prefs.settings.first()
             smsRepo.markThreadRead(threadId)
             _currentMessages.value = smsRepo.loadMessages(
                 threadId = threadId,
+                addressHint = addressHint,
                 detectOtp = cfg.otpAutoDetect,
                 spamShieldEnabled = cfg.spamShieldEnabled
             )
@@ -292,8 +309,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefs.setRcsEnabled(enabled) }
     }
 
+    fun setUserProfile(name: String, avatarEmoji: String, photoUri: String) {
+        viewModelScope.launch { prefs.setUserProfile(name, avatarEmoji, photoUri) }
+    }
+
     fun sendSms(address: String, body: String, subscriptionId: Int, onSent: (Long) -> Unit = {}) {
         viewModelScope.launch {
+            val optimisticId = -System.currentTimeMillis()
+            val optimisticTid = smsRepo.getOrCreateThreadId(address)
+            val optimisticMsg = ChatMessage(
+                id = optimisticId,
+                threadId = optimisticTid,
+                address = address,
+                body = body,
+                timestamp = System.currentTimeMillis(),
+                isIncoming = false,
+                status = com.smshive.app.data.model.MessageStatus.SENT,
+                subscriptionId = subscriptionId
+            )
+            _currentMessages.value = _currentMessages.value + optimisticMsg
+
             val res = smsRepo.sendSms(address, body, subscriptionId)
             res.onSuccess { threadId ->
                 hiveManager.publishSmsEvent(
@@ -303,8 +338,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     timestamp = System.currentTimeMillis(),
                     subscriptionId = subscriptionId
                 )
-                if (threadId > 0) {
-                    openThread(threadId)
+                if (threadId != 0L) {
+                    openThread(threadId, address)
                 }
                 refreshAll()
                 onSent(threadId)

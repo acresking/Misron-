@@ -54,7 +54,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                     val isVaulted = meta?.isVaulted == true
 
                     if (otp != null && settings.otpAutoCopy && !isBlocked && !isSpam) {
-                        CoroutineScope(Dispatchers.Main).launch {
+                        runCatching {
                             val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cb.setPrimaryClip(ClipData.newPlainText("OTP", otp))
                         }

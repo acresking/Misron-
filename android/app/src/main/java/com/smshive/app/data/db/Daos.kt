@@ -13,6 +13,9 @@ interface ThreadMetaDao {
     @Query("SELECT * FROM thread_meta")
     fun observeAll(): Flow<List<ThreadMetaEntity>>
 
+    @Query("SELECT * FROM thread_meta")
+    suspend fun getAll(): List<ThreadMetaEntity>
+
     @Query("SELECT * FROM thread_meta WHERE threadId = :threadId LIMIT 1")
     suspend fun getById(threadId: Long): ThreadMetaEntity?
 

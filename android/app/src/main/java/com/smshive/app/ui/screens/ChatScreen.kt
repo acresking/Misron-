@@ -4,11 +4,22 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.location.LocationManager
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -988,9 +999,55 @@ private fun MessageBubble(
         sims.firstOrNull { it.subscriptionId == msg.subscriptionId }?.let { "SIM ${it.slotIndex + 1}" }
     } else null
     var showBubbleMenu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
-    val firstUrl = remember(msg.body) {
-        Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE).find(msg.body)?.value
+    val urlPattern = remember { Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE) }
+    val firstUrl = remember(msg.body) { urlPattern.find(msg.body)?.value }
+    val linkColor = MaterialTheme.colorScheme.primary
+
+    val annotatedBody = remember(msg.body, msg.isSpam, linkColor) {
+        buildAnnotatedString {
+            if (msg.isSpam) {
+                append(msg.body)
+            } else {
+                var lastIndex = 0
+                for (match in urlPattern.findAll(msg.body)) {
+                    if (match.range.first > lastIndex) {
+                        append(msg.body.substring(lastIndex, match.range.first))
+                    }
+                    val url = match.value
+                    withLink(
+                        LinkAnnotation.Url(
+                            url = url,
+                            styles = TextLinkStyles(
+                                style = SpanStyle(
+                                    color = linkColor,
+                                    textDecoration = TextDecoration.Underline,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            )
+                        )
+                    ) {
+                        append(url)
+                    }
+                    lastIndex = match.range.last + 1
+                }
+                if (lastIndex < msg.body.length) {
+                    append(msg.body.substring(lastIndex))
+                }
+            }
+        }
+    }
+
+    val imageThumbnail = remember(msg.mediaUri, msg.mediaMimeType) {
+        if (msg.mediaUri != null && msg.mediaMimeType?.startsWith("image/") == true) {
+            runCatching {
+                context.contentResolver.openInputStream(Uri.parse(msg.mediaUri))?.use { stream ->
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                    BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
+                }
+            }.getOrNull()
+        } else null
     }
 
     Column(
@@ -1036,7 +1093,18 @@ private fun MessageBubble(
                         Spacer(Modifier.height(4.dp))
                     }
 
-                    if (msg.mediaUri != null) {
+                    if (imageThumbnail != null) {
+                        Image(
+                            bitmap = imageThumbnail,
+                            contentDescription = "תמונה מצורפת",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 200.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .padding(bottom = 6.dp)
+                        )
+                    } else if (msg.mediaUri != null) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
@@ -1057,35 +1125,59 @@ private fun MessageBubble(
                     }
 
                     Text(
-                        text = msg.body,
+                        text = annotatedBody,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
 
                     if (firstUrl != null && !msg.isSpam) {
-                        Spacer(Modifier.height(6.dp))
+                        val domain = remember(firstUrl) {
+                            runCatching { Uri.parse(firstUrl).host?.removePrefix("www.") ?: firstUrl }
+                                .getOrDefault(firstUrl)
+                        }
+                        Spacer(Modifier.height(8.dp))
                         Surface(
                             onClick = { runCatching { uriHandler.openUri(firstUrl) } },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    Icons.Default.OpenInBrowser,
-                                    null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "פתח קישור",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Default.OpenInBrowser,
+                                            null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = domain,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = firstUrl,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }

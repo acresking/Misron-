@@ -29,6 +29,9 @@ data class AppSettings(
     val chatWallpaper: ChatWallpaper = ChatWallpaper.DEFAULT,
     val bubbleAccent: BubbleAccent = BubbleAccent.GOOGLE_BLUE,
     val rcsEnabled: Boolean = true,
+    val userName: String = "",
+    val userAvatarEmoji: String = "😎",
+    val userPhotoUri: String = "",
     val otpAutoDetect: Boolean = true,
     val otpAutoCopy: Boolean = false,
     val spamShieldEnabled: Boolean = true,
@@ -53,6 +56,9 @@ class AppPreferences(private val context: Context) {
         val CHAT_WALLPAPER = stringPreferencesKey("chat_wallpaper")
         val BUBBLE_ACCENT = stringPreferencesKey("bubble_accent")
         val RCS_ENABLED = booleanPreferencesKey("rcs_enabled")
+        val USER_NAME = stringPreferencesKey("user_name")
+        val USER_AVATAR_EMOJI = stringPreferencesKey("user_avatar_emoji")
+        val USER_PHOTO_URI = stringPreferencesKey("user_photo_uri")
         val OTP_AUTO_DETECT = booleanPreferencesKey("otp_auto_detect")
         val OTP_AUTO_COPY = booleanPreferencesKey("otp_auto_copy")
         val SPAM_SHIELD = booleanPreferencesKey("spam_shield")
@@ -87,6 +93,9 @@ class AppPreferences(private val context: Context) {
             chatWallpaper = wallpaper,
             bubbleAccent = accent,
             rcsEnabled = prefs[Keys.RCS_ENABLED] ?: true,
+            userName = prefs[Keys.USER_NAME] ?: "",
+            userAvatarEmoji = prefs[Keys.USER_AVATAR_EMOJI] ?: "😎",
+            userPhotoUri = prefs[Keys.USER_PHOTO_URI] ?: "",
             otpAutoDetect = prefs[Keys.OTP_AUTO_DETECT] ?: true,
             otpAutoCopy = prefs[Keys.OTP_AUTO_COPY] ?: false,
             spamShieldEnabled = prefs[Keys.SPAM_SHIELD] ?: true,
@@ -133,6 +142,14 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setRcsEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.RCS_ENABLED] = enabled }
+    }
+
+    suspend fun setUserProfile(name: String, avatarEmoji: String, photoUri: String) {
+        context.dataStore.edit {
+            it[Keys.USER_NAME] = name.trim()
+            it[Keys.USER_AVATAR_EMOJI] = avatarEmoji
+            it[Keys.USER_PHOTO_URI] = photoUri
+        }
     }
 
     suspend fun setOtpSettings(autoDetect: Boolean, autoCopy: Boolean) {
