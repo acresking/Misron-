@@ -329,8 +329,9 @@ class SmsRepository(
         val spamRules = runCatching { db.spamRuleDao().getAll() }.getOrDefault(emptyList())
         val meta = runCatching { db.threadMetaDao().getById(threadId) }.getOrNull()
         val messages = mutableListOf<ChatMessage>()
+        val targetNorm = if (addressHint.isNotBlank() && !addressHint.contains(",")) normalizePhoneKey(addressHint) else ""
 
-        if (threadId > 0L) {
+        if (threadId > 0L || targetNorm.isNotBlank()) {
             val projection = arrayOf(
                 Telephony.Sms._ID,
                 Telephony.Sms.THREAD_ID,
@@ -342,12 +343,15 @@ class SmsRepository(
                 Telephony.Sms.SUBSCRIPTION_ID
             )
 
+            val selection = if (threadId > 0L) "${Telephony.Sms.THREAD_ID} = ?" else null
+            val selectionArgs = if (threadId > 0L) arrayOf(threadId.toString()) else null
+
             val cursor = runCatching {
                 context.contentResolver.query(
                     Telephony.Sms.CONTENT_URI,
                     projection,
-                    "${Telephony.Sms.THREAD_ID} = ?",
-                    arrayOf(threadId.toString()),
+                    selection,
+                    selectionArgs,
                     "${Telephony.Sms.DATE} ASC"
                 )
             }.getOrNull()
@@ -363,8 +367,11 @@ class SmsRepository(
 
                 if (idxId >= 0 && idxDate >= 0) {
                     while (c.moveToNext()) {
-                        val id = c.getLong(idxId)
                         val address = if (idxAddr >= 0) c.getString(idxAddr).orEmpty() else ""
+                        if (threadId < 0L && targetNorm.isNotBlank() && normalizePhoneKey(address) != targetNorm) {
+                            continue
+                        }
+                        val id = c.getLong(idxId)
                         val body = if (idxBody >= 0) c.getString(idxBody).orEmpty() else ""
                         val date = c.getLong(idxDate)
                         val type = if (idxType >= 0) c.getInt(idxType) else Telephony.Sms.MESSAGE_TYPE_INBOX
@@ -404,7 +411,8 @@ class SmsRepository(
             }
 
             // Merge MMS messages for this thread
-            val mmsCursor = runCatching {
+            if (threadId > 0L) {
+                val mmsCursor = runCatching {
                 context.contentResolver.query(
                     Telephony.Mms.CONTENT_URI,
                     arrayOf(
@@ -449,6 +457,7 @@ class SmsRepository(
                         )
                     }
                 }
+            }
             }
         }
 

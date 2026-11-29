@@ -202,12 +202,14 @@ fun InboxScreen(
 
     val userBitmap = remember(userPhotoUri) {
         if (userPhotoUri.isNotBlank()) {
-            runCatching {
+            try {
                 context.contentResolver.openInputStream(Uri.parse(userPhotoUri))?.use {
-                    val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
                     BitmapFactory.decodeStream(it, null, opts)?.asImageBitmap()
                 }
-            }.getOrNull()
+            } catch (_: Throwable) {
+                null
+            }
         } else null
     }
 
@@ -253,10 +255,11 @@ fun InboxScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(28.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
+                            .height(54.dp)
                     ) {
                         Row(
                             modifier = Modifier
@@ -373,6 +376,15 @@ fun InboxScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.background,
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.08f),
+                            MaterialTheme.colorScheme.background
+                        )
+                    )
+                )
                 .padding(padding)
         ) {
             if (isLoadingThreads) {
@@ -520,7 +532,8 @@ fun InboxScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 84.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(filteredThreads, key = { "thread_${it.threadId}" }) { thread ->
                         ThreadRowItem(
@@ -542,10 +555,6 @@ fun InboxScreen(
                             onMoveToTrash = { onMoveToTrash(thread) },
                             onRestoreFromTrash = { onRestoreFromTrash(thread) },
                             onDelete = { onDeleteThread(thread.threadId) }
-                        )
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.12f),
-                            modifier = Modifier.padding(start = 76.dp, end = 16.dp)
                         )
                     }
                 }
@@ -674,18 +683,30 @@ private fun ThreadRowItem(
             ?.let { "SIM ${it.slotIndex + 1}" }
     } else null
 
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = when {
+            isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+            thread.unreadCount > 0 -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.68f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = when {
+                isSelected -> MaterialTheme.colorScheme.primary
+                thread.unreadCount > 0 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                else -> Color.White.copy(alpha = 0.14f)
+            }
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                when {
-                    isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    thread.unreadCount > 0 -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                    else -> Color.Transparent
-                }
-            )
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -895,6 +916,7 @@ private fun ThreadRowItem(
                 }
             }
         }
+    }
     }
 }
 

@@ -15,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -431,7 +432,9 @@ private fun NewGroupDialog(
                 )
                 androidx.compose.material3.Text("בחר משתתפים (${selectedNumbers.size}):")
                 androidx.compose.foundation.lazy.LazyColumn(
-                    modifier = androidx.compose.ui.Modifier.heightIn(max = 200.dp)
+                    modifier = androidx.compose.ui.Modifier
+                        .fillMaxWidth()
+                        .height(200.dp)
                 ) {
                     items(contacts.take(40).size) { idx ->
                         val c = contacts[idx]

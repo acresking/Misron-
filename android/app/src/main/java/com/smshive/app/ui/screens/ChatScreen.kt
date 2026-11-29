@@ -235,7 +235,7 @@ fun ChatScreen(
     val coroutineScope = rememberCoroutineScope()
     LaunchedEffect(displayedMessages.size) {
         if (displayedMessages.isNotEmpty() && chatSearchQuery.isBlank()) {
-            listState.animateScrollToItem(displayedMessages.size - 1)
+            runCatching { listState.animateScrollToItem(displayedMessages.size - 1) }
         }
     }
 
@@ -482,10 +482,10 @@ fun ChatScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    itemsIndexed(displayedMessages, key = { _, it -> "msg_${it.id}_${it.timestamp}" }) { index, msg ->
+                    itemsIndexed(displayedMessages, key = { idx, it -> "msg_${idx}_${it.id}_${it.timestamp}" }) { index, msg ->
                         val prevMsg = displayedMessages.getOrNull(index - 1)
                         val showDateHeader = prevMsg == null || !isSameDay(prevMsg.timestamp, msg.timestamp)
                         if (showDateHeader) {
@@ -1041,12 +1041,14 @@ private fun MessageBubble(
 
     val imageThumbnail = remember(msg.mediaUri, msg.mediaMimeType) {
         if (msg.mediaUri != null && msg.mediaMimeType?.startsWith("image/") == true) {
-            runCatching {
+            try {
                 context.contentResolver.openInputStream(Uri.parse(msg.mediaUri))?.use { stream ->
-                    val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
                     BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
                 }
-            }.getOrNull()
+            } catch (_: Throwable) {
+                null
+            }
         } else null
     }
 
@@ -1062,10 +1064,12 @@ private fun MessageBubble(
                     bottomStart = if (isOutgoing) 20.dp else 6.dp,
                     bottomEnd = if (isOutgoing) 6.dp else 20.dp
                 ),
-                color = if (isOutgoing) outgoingColor else MaterialTheme.colorScheme.surfaceVariant,
+                color = if (isOutgoing) outgoingColor.copy(alpha = 0.86f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
                 border = if (msg.isSpam) {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
-                } else null,
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
+                } else {
+                    BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                },
                 modifier = Modifier
                     .widthIn(max = 315.dp)
                     .combinedClickable(
