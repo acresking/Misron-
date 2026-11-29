@@ -1,10 +1,22 @@
 package com.smshive.app.ui.screens
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,28 +35,40 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +82,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,19 +95,41 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.smshive.app.data.db.MessageTemplateEntity
 import com.smshive.app.data.model.ChatMessage
 import com.smshive.app.data.model.DeviceContact
 import com.smshive.app.data.model.MessageStatus
 import com.smshive.app.data.model.SimInfo
+import com.smshive.app.data.prefs.BubbleAccent
+import com.smshive.app.data.prefs.ChatWallpaper
+import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+private val stickerPack = listOf(
+    "👋" to "היי!",
+    "❤️" to "אוהב/ת",
+    "👍" to "סגור!",
+    "😂" to "חחח",
+    "🎉" to "מזל טוב!",
+    "🔥" to "אש!",
+    "🙏" to "תודה רבה!",
+    "🚀" to "בדרך!",
+    "☕" to "קפה?",
+    "🏠" to "הגעתי הביתה",
+    "⏰" to "מאחר/ת בדקה",
+    "✅" to "בוצע!"
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -94,14 +141,20 @@ fun ChatScreen(
     contacts: List<DeviceContact>,
     initialSubId: Int,
     templates: List<MessageTemplateEntity>,
+    wallpaper: ChatWallpaper,
+    bubbleAccent: BubbleAccent,
+    rcsEnabled: Boolean,
     onBack: () -> Unit,
     onSend: (address: String, body: String, subId: Int) -> Unit,
+    onSendAttachment: (address: String, body: String, mediaUri: String?, mimeType: String?, subId: Int) -> Unit,
     onSchedule: (address: String, body: String, delayMinutes: Long, subId: Int) -> Unit,
     onCopyOtp: (String) -> Unit,
     onCopyMessage: (String) -> Unit,
     onDeleteMessage: (Long) -> Unit,
-    onUseTemplate: (MessageTemplateEntity) -> Unit
+    onUseTemplate: (MessageTemplateEntity) -> Unit,
+    onChangeAppearance: (ChatWallpaper, BubbleAccent) -> Unit
 ) {
+    val context = LocalContext.current
     var draft by remember { mutableStateOf("") }
     var targetAddress by remember(address) { mutableStateOf(address) }
     var selectedContactName by remember(address) { mutableStateOf("") }
@@ -110,11 +163,57 @@ fun ChatScreen(
             if (initialSubId > 0) initialSubId else sims.firstOrNull()?.subscriptionId ?: -1
         )
     }
+
     var showSimMenu by remember { mutableStateOf(false) }
+    var showAttachSheet by remember { mutableStateOf(false) }
     var showTemplatesSheet by remember { mutableStateOf(false) }
+    var showStickersSheet by remember { mutableStateOf(false) }
+    var showContactAttachDialog by remember { mutableStateOf(false) }
+    var showAppearanceSheet by remember { mutableStateOf(false) }
     var showScheduleDialog by remember { mutableStateOf(false) }
     var showChatSearch by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
+
+    var isRecording by remember { mutableStateOf(false) }
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var recordingFile by remember { mutableStateOf<File?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { recorder?.release() }
+        }
+    }
+
+    val pickImageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        val dest = targetAddress.trim()
+        if (uri != null && dest.isNotEmpty()) {
+            onSendAttachment(dest, "📷 תמונה", uri.toString(), "image/*", selectedSubId)
+        }
+    }
+    val pickVideoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        val dest = targetAddress.trim()
+        if (uri != null && dest.isNotEmpty()) {
+            onSendAttachment(dest, "🎥 סרטון", uri.toString(), "video/*", selectedSubId)
+        }
+    }
+    val pickFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        val dest = targetAddress.trim()
+        if (uri != null && dest.isNotEmpty()) {
+            onSendAttachment(dest, "📎 קובץ מצורף", uri.toString(), "*/*", selectedSubId)
+        }
+    }
+    val audioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) Toast.makeText(context, "נדרשת הרשאת מיקרופון להקלטה", Toast.LENGTH_SHORT).show()
+    }
+    val locationPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            val dest = targetAddress.trim()
+            if (dest.isNotEmpty()) {
+                val locText = readLastLocationText(context)
+                onSend(dest, locText, selectedSubId)
+            }
+        }
+    }
 
     val displayedMessages = remember(messages, chatSearchQuery) {
         if (chatSearchQuery.isBlank()) messages
@@ -141,6 +240,31 @@ fun ChatScreen(
                     it.phoneNumber.contains(targetAddress)
             }.take(8)
         }
+    }
+
+    val outgoingBubbleColor = when (bubbleAccent) {
+        BubbleAccent.GOOGLE_BLUE -> MaterialTheme.colorScheme.primaryContainer
+        BubbleAccent.VIOLET -> Color(0xFF4C1D95).copy(alpha = 0.85f)
+        BubbleAccent.EMERALD -> Color(0xFF065F46).copy(alpha = 0.85f)
+        BubbleAccent.CORAL -> Color(0xFF9F1239).copy(alpha = 0.85f)
+        BubbleAccent.AMBER -> Color(0xFF92400E).copy(alpha = 0.85f)
+    }
+
+    val wallpaperModifier = when (wallpaper) {
+        ChatWallpaper.DEFAULT -> Modifier.background(MaterialTheme.colorScheme.background)
+        ChatWallpaper.AMOLED_PURE -> Modifier.background(Color.Black)
+        ChatWallpaper.MIDNIGHT -> Modifier.background(
+            Brush.verticalGradient(listOf(Color(0xFF090D16), Color(0xFF1E1B4B)))
+        )
+        ChatWallpaper.OCEAN -> Modifier.background(
+            Brush.verticalGradient(listOf(Color(0xFF042F2E), Color(0xFF0C4A6E)))
+        )
+        ChatWallpaper.EMERALD -> Modifier.background(
+            Brush.verticalGradient(listOf(Color(0xFF022C22), Color(0xFF064E3B)))
+        )
+        ChatWallpaper.SUNSET -> Modifier.background(
+            Brush.verticalGradient(listOf(Color(0xFF2E1065), Color(0xFF831843)))
+        )
     }
 
     Scaffold(
@@ -182,17 +306,21 @@ fun ChatScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
-                            if (headerAddr.isNotBlank() && headerTitle != headerAddr) {
-                                Text(
-                                    text = headerAddr,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = buildString {
+                                    if (headerAddr.isNotBlank() && headerTitle != headerAddr) append("$headerAddr • ")
+                                    append(if (rcsEnabled) "RCS פעיל" else "SMS / MMS")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showAppearanceSheet = true }) {
+                        Icon(Icons.Default.Palette, contentDescription = "עיצוב ורקע שיחה")
+                    }
                     if (messages.isNotEmpty()) {
                         IconButton(onClick = {
                             showChatSearch = !showChatSearch
@@ -252,6 +380,7 @@ fun ChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .then(wallpaperModifier)
         ) {
             if (showChatSearch) {
                 OutlinedTextField(
@@ -293,7 +422,7 @@ fun ChatScreen(
                         itemsIndexed(matchingContacts, key = { i, c -> "${i}_${c.phoneNumber}" }) { _, c ->
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
@@ -355,6 +484,7 @@ fun ChatScreen(
                         MessageBubble(
                             msg = msg,
                             sims = sims,
+                            outgoingColor = outgoingBubbleColor,
                             onCopyOtp = onCopyOtp,
                             onCopyMessage = onCopyMessage,
                             onDeleteMessage = { onDeleteMessage(msg.id) }
@@ -388,10 +518,10 @@ fun ChatScreen(
                 }
             }
 
-            // Floating Pill Composer
+            // Google Messages style Composer
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                tonalElevation = 3.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -400,7 +530,7 @@ fun ChatScreen(
                         val limit = if (isUnicode) 70 else 160
                         val parts = ((draft.length - 1) / limit) + 1
                         Text(
-                            text = "${draft.length}/$limit ($parts SMS)",
+                            text = "${draft.length}/$limit ($parts SMS) • ${if (rcsEnabled) "RCS" else "SMS"}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
@@ -411,26 +541,20 @@ fun ChatScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        IconButton(onClick = { showTemplatesSheet = true }) {
+                        IconButton(onClick = { showAttachSheet = true }) {
                             Icon(
-                                Icons.Default.FlashOn,
-                                contentDescription = "תבניות מהירות",
+                                Icons.Default.Add,
+                                contentDescription = "צרף קובץ / מיקום / סטיקר",
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        IconButton(
-                            onClick = {
-                                if (draft.isNotBlank() && targetAddress.isNotBlank()) {
-                                    showScheduleDialog = true
-                                }
-                            }
-                        ) {
+                        IconButton(onClick = { showStickersSheet = true }) {
                             Icon(
-                                Icons.Default.Schedule,
-                                contentDescription = "תזמון שליחה",
+                                Icons.Default.EmojiEmotions,
+                                contentDescription = "סטיקרים ו-GIF",
                                 tint = MaterialTheme.colorScheme.secondary
                             )
                         }
@@ -438,35 +562,82 @@ fun ChatScreen(
                         OutlinedTextField(
                             value = draft,
                             onValueChange = { draft = it },
-                            placeholder = { Text("כתוב הודעה...") },
+                            placeholder = {
+                                Text(if (rcsEnabled) "הודעת RCS..." else "הודעת טקסט...")
+                            },
                             maxLines = 5,
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                focusedBorderColor = Color.Transparent,
                                 unfocusedBorderColor = Color.Transparent
                             ),
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(24.dp)
+                            shape = RoundedCornerShape(26.dp)
                         )
 
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
 
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            Color(0xFF0EA5E9),
-                                            Color(0xFF6366F1)
-                                        )
+                        if (draft.isBlank()) {
+                            // Voice note button
+                            Surface(
+                                onClick = {
+                                    val dest = targetAddress.trim()
+                                    if (dest.isEmpty()) {
+                                        Toast.makeText(context, "בחר נמען קודם", Toast.LENGTH_SHORT).show()
+                                        return@Surface
+                                    }
+                                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                        audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        return@Surface
+                                    }
+                                    if (!isRecording) {
+                                        val file = File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+                                        val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                            MediaRecorder(context)
+                                        } else {
+                                            @Suppress("DEPRECATION")
+                                            MediaRecorder()
+                                        }
+                                        runCatching {
+                                            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+                                            rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                                            rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                                            rec.setOutputFile(file.absolutePath)
+                                            rec.prepare()
+                                            rec.start()
+                                            recorder = rec
+                                            recordingFile = file
+                                            isRecording = true
+                                        }.onFailure {
+                                            Toast.makeText(context, "לא ניתן להתחיל הקלטה", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } else {
+                                        runCatching {
+                                            recorder?.stop()
+                                            recorder?.release()
+                                        }
+                                        recorder = null
+                                        isRecording = false
+                                        recordingFile?.let { f ->
+                                            onSendAttachment(dest, "🎙️ הקלטה קולית", Uri.fromFile(f).toString(), "audio/mp4", selectedSubId)
+                                        }
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = if (isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        if (isRecording) Icons.Default.Stop else Icons.Default.Mic,
+                                        contentDescription = "הקלטה קולית",
+                                        tint = if (isRecording) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
                                     )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            IconButton(
+                                }
+                            }
+                        } else {
+                            Surface(
                                 onClick = {
                                     val text = draft.trim()
                                     val dest = targetAddress.trim()
@@ -474,19 +645,204 @@ fun ChatScreen(
                                         onSend(dest, text, selectedSubId)
                                         draft = ""
                                     }
-                                }
+                                },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(46.dp)
                             ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "שלח",
-                                    tint = Color.White
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "שלח",
+                                        tint = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    // Rich Attachments Sheet
+    if (showAttachSheet) {
+        ModalBottomSheet(onDismissRequest = { showAttachSheet = false }) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("צרף לשיחה", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    AttachGridItem(Icons.Default.Image, "תמונה") {
+                        showAttachSheet = false
+                        pickImageLauncher.launch("image/*")
+                    }
+                    AttachGridItem(Icons.Default.Videocam, "סרטון") {
+                        showAttachSheet = false
+                        pickVideoLauncher.launch("video/*")
+                    }
+                    AttachGridItem(Icons.Default.AttachFile, "קובץ") {
+                        showAttachSheet = false
+                        pickFileLauncher.launch("*/*")
+                    }
+                    AttachGridItem(Icons.Default.LocationOn, "מיקום") {
+                        showAttachSheet = false
+                        val dest = targetAddress.trim()
+                        if (dest.isNotEmpty()) {
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                                onSend(dest, readLastLocationText(context), selectedSubId)
+                            } else {
+                                locationPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                            }
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    AttachGridItem(Icons.Default.Person, "איש קשר") {
+                        showAttachSheet = false
+                        showContactAttachDialog = true
+                    }
+                    AttachGridItem(Icons.Default.EmojiEmotions, "סטיקרים") {
+                        showAttachSheet = false
+                        showStickersSheet = true
+                    }
+                    AttachGridItem(Icons.Default.FlashOn, "תבניות") {
+                        showAttachSheet = false
+                        showTemplatesSheet = true
+                    }
+                    AttachGridItem(Icons.Default.Schedule, "תזמון") {
+                        showAttachSheet = false
+                        if (draft.isNotBlank() && targetAddress.isNotBlank()) {
+                            showScheduleDialog = true
+                        } else {
+                            Toast.makeText(context, "כתוב הודעה כדי לתזמן", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    // Stickers & GIF Sheet
+    if (showStickersSheet) {
+        ModalBottomSheet(onDismissRequest = { showStickersSheet = false }) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("סטיקרים ותגובות מהירות", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                stickerPack.chunked(4).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        rowItems.forEach { (emoji, label) ->
+                            Surface(
+                                onClick = {
+                                    val dest = targetAddress.trim()
+                                    if (dest.isNotEmpty()) {
+                                        onSend(dest, "$emoji $label", selectedSubId)
+                                        showStickersSheet = false
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.width(76.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(emoji, fontSize = 26.sp)
+                                    Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    // Chat Appearance Customizer Sheet
+    if (showAppearanceSheet) {
+        ModalBottomSheet(onDismissRequest = { showAppearanceSheet = false }) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("עיצוב ורקע הצ'אט", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("רקע שיחה", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        ChatWallpaper.DEFAULT to "ברירת מחדל",
+                        ChatWallpaper.AMOLED_PURE to "AMOLED שחור",
+                        ChatWallpaper.MIDNIGHT to "לילה",
+                        ChatWallpaper.OCEAN to "אוקיינוס",
+                        ChatWallpaper.EMERALD to "יער",
+                        ChatWallpaper.SUNSET to "שקיעה"
+                    ).forEach { (wp, label) ->
+                        FilterChip(
+                            selected = wallpaper == wp,
+                            onClick = { onChangeAppearance(wp, bubbleAccent) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Text("צבע בועות יוצאות", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        BubbleAccent.GOOGLE_BLUE to "כחול Google",
+                        BubbleAccent.VIOLET to "סגול",
+                        BubbleAccent.EMERALD to "ירוק",
+                        BubbleAccent.CORAL to "קורל",
+                        BubbleAccent.AMBER to "ענבר"
+                    ).forEach { (acc, label) ->
+                        FilterChip(
+                            selected = bubbleAccent == acc,
+                            onClick = { onChangeAppearance(wallpaper, acc) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+
+    // Attach Contact Dialog
+    if (showContactAttachDialog) {
+        AlertDialog(
+            onDismissRequest = { showContactAttachDialog = false },
+            title = { Text("שלח איש קשר") },
+            text = {
+                LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
+                    itemsIndexed(contacts.take(40)) { _, c ->
+                        Surface(
+                            onClick = {
+                                val dest = targetAddress.trim()
+                                if (dest.isNotEmpty()) {
+                                    onSend(dest, "👤 ${c.name}: ${c.phoneNumber}", selectedSubId)
+                                }
+                                showContactAttachDialog = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(c.name, fontWeight = FontWeight.SemiBold)
+                                Text(c.phoneNumber, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showContactAttachDialog = false }) { Text("סגור") }
+            }
+        )
     }
 
     if (showTemplatesSheet) {
@@ -561,6 +917,43 @@ fun ChatScreen(
 }
 
 @Composable
+private fun AttachGridItem(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(8.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.size(48.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@SuppressLint("MissingPermission")
+private fun readLastLocationText(context: Context): String {
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    val loc = runCatching {
+        lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            ?: lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+    }.getOrNull()
+    return if (loc != null) {
+        "📍 המיקום שלי: https://maps.google.com/?q=${loc.latitude},${loc.longitude}"
+    } else {
+        "📍 המיקום שלי (לא נמצא GPS זמין כרגע)"
+    }
+}
+
+@Composable
 private fun DateDividerPill(timestamp: Long) {
     Box(
         modifier = Modifier.fillMaxWidth(),
@@ -568,7 +961,7 @@ private fun DateDividerPill(timestamp: Long) {
     ) {
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
         ) {
             Text(
                 text = formatDayLabel(timestamp),
@@ -585,6 +978,7 @@ private fun DateDividerPill(timestamp: Long) {
 private fun MessageBubble(
     msg: ChatMessage,
     sims: List<SimInfo>,
+    outgoingColor: Color,
     onCopyOtp: (String) -> Unit,
     onCopyMessage: (String) -> Unit,
     onDeleteMessage: () -> Unit
@@ -611,11 +1005,7 @@ private fun MessageBubble(
                     bottomStart = if (isOutgoing) 20.dp else 6.dp,
                     bottomEnd = if (isOutgoing) 6.dp else 20.dp
                 ),
-                color = if (isOutgoing) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
+                color = if (isOutgoing) outgoingColor else MaterialTheme.colorScheme.surfaceVariant,
                 border = if (msg.isSpam) {
                     BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
                 } else null,
@@ -644,6 +1034,26 @@ private fun MessageBubble(
                             )
                         }
                         Spacer(Modifier.height(4.dp))
+                    }
+
+                    if (msg.mediaUri != null) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.AttachFile, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    msg.mediaMimeType ?: "קובץ מדיה",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
                     }
 
                     Text(

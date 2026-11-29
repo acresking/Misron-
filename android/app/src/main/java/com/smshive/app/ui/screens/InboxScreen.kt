@@ -2,8 +2,10 @@ package com.smshive.app.ui.screens
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SimCard
@@ -49,6 +53,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -106,6 +111,7 @@ fun avatarGradientFor(key: String): Brush {
 fun InboxScreen(
     threads: List<ThreadSummary>,
     sims: List<SimInfo>,
+    selectedIds: Set<Long>,
     searchQuery: String,
     activeFilter: InboxFilter,
     isDefaultSms: Boolean,
@@ -115,6 +121,12 @@ fun InboxScreen(
     onRequestDefaultSms: () -> Unit,
     onDismissDefaultSmsBanner: () -> Unit,
     onMarkAllRead: () -> Unit,
+    onToggleSelectThread: (Long) -> Unit,
+    onSelectAllVisible: (List<Long>) -> Unit,
+    onClearSelection: () -> Unit,
+    onBatchMarkRead: () -> Unit,
+    onBatchArchive: () -> Unit,
+    onBatchTrash: () -> Unit,
     onSearchChange: (String) -> Unit,
     onFilterChange: (InboxFilter) -> Unit,
     onThreadClick: (ThreadSummary) -> Unit,
@@ -165,74 +177,104 @@ fun InboxScreen(
         }
     }
 
+    val selectionMode = selectedIds.isNotEmpty()
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            Color(0xFF0EA5E9),
-                                            Color(0xFF6366F1)
-                                        )
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Default.Forum,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
+            if (selectionMode) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    ),
+                    navigationIcon = {
+                        IconButton(onClick = onClearSelection) {
+                            Icon(Icons.Default.Close, contentDescription = "בטל בחירה")
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                "מִסְרוֹן",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = if (totalUnread > 0) "$totalUnread הודעות שלא נקראו" else "הודעות מאובטחות וחכמות",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    },
+                    title = {
+                        Text(
+                            "${selectedIds.size} נבחרו",
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = { onSelectAllVisible(filteredThreads.map { it.threadId }) }) {
+                            Icon(Icons.Default.SelectAll, contentDescription = "בחר הכל")
+                        }
+                        IconButton(onClick = onBatchMarkRead) {
+                            Icon(Icons.Default.DoneAll, contentDescription = "סמן כנקרא")
+                        }
+                        IconButton(onClick = onBatchArchive) {
+                            Icon(Icons.Default.Archive, contentDescription = "ארכיון")
+                        }
+                        IconButton(onClick = onBatchTrash) {
+                            Icon(Icons.Default.Delete, contentDescription = "סל מחזור")
                         }
                     }
-                },
-                actions = {
-                    if (totalUnread > 0) {
-                        IconButton(onClick = onMarkAllRead) {
-                            Icon(Icons.Default.DoneAll, contentDescription = "סמן הכל כנקרא")
+                )
+            } else {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    ),
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Forum,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    "מִסְרוֹן",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (totalUnread > 0) "$totalUnread הודעות שלא נקראו" else "הודעות מאובטחות • RCS / SMS",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        if (totalUnread > 0) {
+                            IconButton(onClick = onMarkAllRead) {
+                                Icon(Icons.Default.DoneAll, contentDescription = "סמן הכל כנקרא")
+                            }
+                        }
+                        IconButton(onClick = onVaultClick) {
+                            Icon(Icons.Default.Lock, contentDescription = "כספת פרטית")
+                        }
+                        IconButton(onClick = onSettingsClick) {
+                            Icon(Icons.Default.Settings, contentDescription = "הגדרות")
                         }
                     }
-                    IconButton(onClick = onVaultClick) {
-                        Icon(Icons.Default.Lock, contentDescription = "כספת פרטית")
-                    }
-                    IconButton(onClick = onSettingsClick) {
-                        Icon(Icons.Default.Settings, contentDescription = "הגדרות")
-                    }
-                }
-            )
+                )
+            }
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = onNewMessageClick,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "הודעה חדשה")
+            if (!selectionMode) {
+                ExtendedFloatingActionButton(
+                    onClick = onNewMessageClick,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = RoundedCornerShape(18.dp),
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text("התחל צ'אט", fontWeight = FontWeight.SemiBold) }
+                )
             }
         }
     ) { padding ->
@@ -488,7 +530,12 @@ fun InboxScreen(
                             ThreadRowCard(
                                 thread = thread,
                                 sims = sims,
-                                onClick = { onThreadClick(thread) },
+                                isSelected = thread.threadId in selectedIds,
+                                onClick = {
+                                    if (selectionMode) onToggleSelectThread(thread.threadId)
+                                    else onThreadClick(thread)
+                                },
+                                onLongClick = { onToggleSelectThread(thread.threadId) },
                                 onCopyOtp = { thread.detectedOtp?.let(onCopyOtp) },
                                 onTogglePin = { onTogglePin(thread) },
                                 onToggleArchive = { onToggleArchive(thread) },
@@ -553,11 +600,14 @@ private fun SetupBanner(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ThreadRowCard(
     thread: ThreadSummary,
     sims: List<SimInfo>,
+    isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onCopyOtp: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
@@ -580,20 +630,20 @@ private fun ThreadRowCard(
             .fillMaxWidth()
             .animateContentSize()
             .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         colors = CardDefaults.cardColors(
-            containerColor = if (thread.unreadCount > 0) {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
-            } else {
-                MaterialTheme.colorScheme.surface
+            containerColor = when {
+                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                thread.unreadCount > 0 -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                else -> MaterialTheme.colorScheme.surface
             }
         ),
         border = BorderStroke(
-            width = 1.dp,
-            color = if (thread.unreadCount > 0) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
-            } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = when {
+                isSelected -> MaterialTheme.colorScheme.primary
+                thread.unreadCount > 0 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
             }
         ),
         shape = RoundedCornerShape(20.dp)
@@ -618,7 +668,9 @@ private fun ThreadRowCard(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                if (thread.isSpam) {
+                if (isSelected) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color.White)
+                } else if (thread.isSpam) {
                     Icon(Icons.Default.Warning, contentDescription = null, tint = Color.White)
                 } else {
                     Text(

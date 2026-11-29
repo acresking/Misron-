@@ -57,6 +57,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenHive: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
+    onRcsChange: (Boolean) -> Unit,
     onOtpChange: (autoDetect: Boolean, autoCopy: Boolean) -> Unit,
     onSpamShieldChange: (Boolean) -> Unit,
     onAddSpamRule: (pattern: String, isSender: Boolean) -> Unit,
@@ -111,6 +112,23 @@ fun SettingsScreen(
                         label = { Text(label) }
                     )
                 }
+            }
+
+            // RCS Rich Chat
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("מצב RCS / צ'אט עשיר", fontWeight = FontWeight.Bold)
+                    Text(
+                        "תומך בשיתוף מדיה, הקלטות, סטיקרים ונפח הודעה מורחב עם גיבוי אוטומטי ל-SMS",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = settings.rcsEnabled, onCheckedChange = onRcsChange)
             }
 
             // OTP Settings

@@ -147,6 +147,36 @@ class SmsRepository(
             }
         }
 
+        // Merge locally-saved sent/attachment messages (when not Default SMS app or for rich media)
+        val localMsgs = runCatching { db.localMessageDao().getAll() }.getOrDefault(emptyList())
+        for (lm in localMsgs) {
+            val tid = if (lm.threadId > 0L) lm.threadId else getOrCreateThreadId(lm.address)
+            if (tid <= 0L) continue
+            val existing = threads[tid]
+            if (existing == null || lm.timestamp > existing.timestamp) {
+                val meta = metaMap[tid] ?: runCatching { db.threadMetaDao().getById(tid) }.getOrNull()
+                val contactName = resolveContactName(lm.address)
+                threads[tid] = ThreadSummary(
+                    threadId = tid,
+                    address = lm.address,
+                    contactName = contactName,
+                    snippet = lm.body.ifBlank { "[קובץ מצורף]" },
+                    timestamp = lm.timestamp,
+                    unreadCount = existing?.unreadCount ?: 0,
+                    subscriptionId = lm.subscriptionId,
+                    isPinned = meta?.isPinned ?: false,
+                    isArchived = meta?.isArchived ?: false,
+                    isMuted = meta?.isMuted ?: false,
+                    isVaulted = meta?.isVaulted ?: false,
+                    isBlocked = meta?.isBlocked ?: false,
+                    isSpam = meta?.isSpam ?: false,
+                    isTrashed = meta?.isTrashed ?: false,
+                    preferredSubId = meta?.preferredSubId,
+                    detectedOtp = existing?.detectedOtp
+                )
+            }
+        }
+
         threads.values.map { t ->
             t.copy(unreadCount = unreadCounts[t.threadId] ?: 0)
         }.sortedWith(
@@ -281,6 +311,30 @@ class SmsRepository(
                         mediaMimeType = mimeType
                     )
                 }
+            }
+        }
+
+        // Merge locally-stored messages (e.g. sent when not default app or rich attachments)
+        val threadAddr = messages.firstOrNull { it.address.isNotBlank() }?.address.orEmpty()
+        val localMsgs = runCatching { db.localMessageDao().getForThread(threadId, threadAddr) }.getOrDefault(emptyList())
+        for (lm in localMsgs) {
+            val alreadyInSystem = messages.any {
+                !it.isIncoming && it.body == lm.body && kotlin.math.abs(it.timestamp - lm.timestamp) < 5000L
+            }
+            if (!alreadyInSystem) {
+                messages += ChatMessage(
+                    id = -lm.id - 2_000_000L,
+                    threadId = threadId,
+                    address = lm.address,
+                    body = lm.body,
+                    timestamp = lm.timestamp,
+                    isIncoming = false,
+                    status = MessageStatus.SENT,
+                    subscriptionId = lm.subscriptionId,
+                    isMms = lm.mediaUri != null,
+                    mediaUri = lm.mediaUri,
+                    mediaMimeType = lm.mediaMimeType
+                )
             }
         }
 
@@ -467,19 +521,31 @@ class SmsRepository(
             val now = System.currentTimeMillis()
 
             var insertedUri: Uri? = null
-            if (isDefaultSmsApp()) {
-                val values = ContentValues().apply {
-                    put(Telephony.Sms.ADDRESS, address)
-                    put(Telephony.Sms.BODY, body)
-                    put(Telephony.Sms.DATE, now)
-                    put(Telephony.Sms.READ, 1)
-                    put(Telephony.Sms.SEEN, 1)
-                    put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
-                    if (effectiveSubId > 0) put(Telephony.Sms.SUBSCRIPTION_ID, effectiveSubId)
-                }
-                insertedUri = runCatching {
-                    context.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, values)
-                }.getOrNull()
+            val values = ContentValues().apply {
+                put(Telephony.Sms.ADDRESS, address)
+                put(Telephony.Sms.BODY, body)
+                put(Telephony.Sms.DATE, now)
+                put(Telephony.Sms.READ, 1)
+                put(Telephony.Sms.SEEN, 1)
+                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
+                if (threadId > 0L) put(Telephony.Sms.THREAD_ID, threadId)
+                if (effectiveSubId > 0) put(Telephony.Sms.SUBSCRIPTION_ID, effectiveSubId)
+            }
+            insertedUri = runCatching {
+                context.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, values)
+            }.getOrNull()
+
+            // Always persist locally if the system SMS provider didn't accept the insert
+            if (insertedUri == null) {
+                db.localMessageDao().insert(
+                    com.smshive.app.data.db.LocalMessageEntity(
+                        threadId = threadId,
+                        address = address,
+                        body = body,
+                        timestamp = now,
+                        subscriptionId = effectiveSubId
+                    )
+                )
             }
 
             val messageUriStr = insertedUri?.toString().orEmpty()
@@ -499,6 +565,44 @@ class SmsRepository(
                 smsManager.sendMultipartTextMessage(address, null, parts, sentIntents, deliveredIntents)
             }
 
+            threadId
+        }
+    }
+
+    suspend fun sendRichAttachment(
+        address: String,
+        body: String,
+        mediaUri: String?,
+        mediaMimeType: String?,
+        subscriptionId: Int = SubscriptionManager.getDefaultSmsSubscriptionId(),
+        isRcs: Boolean = false
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            val threadId = getOrCreateThreadId(address)
+            val now = System.currentTimeMillis()
+            db.localMessageDao().insert(
+                com.smshive.app.data.db.LocalMessageEntity(
+                    threadId = threadId,
+                    address = address,
+                    body = body,
+                    timestamp = now,
+                    subscriptionId = subscriptionId,
+                    mediaUri = mediaUri,
+                    mediaMimeType = mediaMimeType,
+                    isRcs = isRcs
+                )
+            )
+            // Also send text fallback via SMS if body is non-empty and permissions granted
+            if (body.isNotBlank() && hasSmsPermissions()) {
+                val smsManager = getSmsManager(
+                    if (subscriptionId > 0) subscriptionId else SubscriptionManager.getDefaultSmsSubscriptionId()
+                )
+                runCatching {
+                    val parts = smsManager.divideMessage(body)
+                    if (parts.size <= 1) smsManager.sendTextMessage(address, null, body, null, null)
+                    else smsManager.sendMultipartTextMessage(address, null, parts, null, null)
+                }
+            }
             threadId
         }
     }

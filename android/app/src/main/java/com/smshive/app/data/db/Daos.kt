@@ -133,3 +133,15 @@ interface SyncQueueDao {
     @Query("DELETE FROM sync_queue")
     suspend fun clearAll()
 }
+
+@Dao
+interface LocalMessageDao {
+    @Query("SELECT * FROM local_messages ORDER BY timestamp DESC")
+    suspend fun getAll(): List<LocalMessageEntity>
+
+    @Query("SELECT * FROM local_messages WHERE threadId = :threadId OR address = :address ORDER BY timestamp ASC")
+    suspend fun getForThread(threadId: Long, address: String): List<LocalMessageEntity>
+
+    @Insert
+    suspend fun insert(msg: LocalMessageEntity): Long
+}

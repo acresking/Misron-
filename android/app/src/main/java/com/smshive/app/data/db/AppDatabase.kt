@@ -11,9 +11,10 @@ import androidx.room.RoomDatabase
         ScheduledMessageEntity::class,
         MessageTemplateEntity::class,
         SpamRuleEntity::class,
-        SyncQueueEntity::class
+        SyncQueueEntity::class,
+        LocalMessageEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -22,6 +23,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun messageTemplateDao(): MessageTemplateDao
     abstract fun spamRuleDao(): SpamRuleDao
     abstract fun syncQueueDao(): SyncQueueDao
+    abstract fun localMessageDao(): LocalMessageDao
 
     companion object {
         @Volatile

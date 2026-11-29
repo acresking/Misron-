@@ -60,3 +60,16 @@ data class SyncQueueEntity(
     val retryCount: Int = 0,
     val lastError: String? = null
 )
+
+@Entity(tableName = "local_messages")
+data class LocalMessageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val threadId: Long,
+    val address: String,
+    val body: String,
+    val timestamp: Long,
+    val subscriptionId: Int = -1,
+    val mediaUri: String? = null,
+    val mediaMimeType: String? = null,
+    val isRcs: Boolean = false
+)

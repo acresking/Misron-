@@ -16,8 +16,19 @@ enum class ThemeMode {
     AMOLED, DARK, LIGHT, SYSTEM
 }
 
+enum class ChatWallpaper {
+    DEFAULT, MIDNIGHT, OCEAN, EMERALD, SUNSET, AMOLED_PURE
+}
+
+enum class BubbleAccent {
+    GOOGLE_BLUE, VIOLET, EMERALD, CORAL, AMBER
+}
+
 data class AppSettings(
-    val themeMode: ThemeMode = ThemeMode.AMOLED,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val chatWallpaper: ChatWallpaper = ChatWallpaper.DEFAULT,
+    val bubbleAccent: BubbleAccent = BubbleAccent.GOOGLE_BLUE,
+    val rcsEnabled: Boolean = true,
     val otpAutoDetect: Boolean = true,
     val otpAutoCopy: Boolean = false,
     val spamShieldEnabled: Boolean = true,
@@ -39,6 +50,9 @@ class AppPreferences(private val context: Context) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val CHAT_WALLPAPER = stringPreferencesKey("chat_wallpaper")
+        val BUBBLE_ACCENT = stringPreferencesKey("bubble_accent")
+        val RCS_ENABLED = booleanPreferencesKey("rcs_enabled")
         val OTP_AUTO_DETECT = booleanPreferencesKey("otp_auto_detect")
         val OTP_AUTO_COPY = booleanPreferencesKey("otp_auto_copy")
         val SPAM_SHIELD = booleanPreferencesKey("spam_shield")
@@ -60,10 +74,19 @@ class AppPreferences(private val context: Context) {
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         val theme = prefs[Keys.THEME_MODE]?.let {
             runCatching { ThemeMode.valueOf(it) }.getOrNull()
-        } ?: ThemeMode.AMOLED
+        } ?: ThemeMode.SYSTEM
+        val wallpaper = prefs[Keys.CHAT_WALLPAPER]?.let {
+            runCatching { ChatWallpaper.valueOf(it) }.getOrNull()
+        } ?: ChatWallpaper.DEFAULT
+        val accent = prefs[Keys.BUBBLE_ACCENT]?.let {
+            runCatching { BubbleAccent.valueOf(it) }.getOrNull()
+        } ?: BubbleAccent.GOOGLE_BLUE
 
         AppSettings(
             themeMode = theme,
+            chatWallpaper = wallpaper,
+            bubbleAccent = accent,
+            rcsEnabled = prefs[Keys.RCS_ENABLED] ?: true,
             otpAutoDetect = prefs[Keys.OTP_AUTO_DETECT] ?: true,
             otpAutoCopy = prefs[Keys.OTP_AUTO_COPY] ?: false,
             spamShieldEnabled = prefs[Keys.SPAM_SHIELD] ?: true,
@@ -99,6 +122,17 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setChatAppearance(wallpaper: ChatWallpaper, accent: BubbleAccent) {
+        context.dataStore.edit {
+            it[Keys.CHAT_WALLPAPER] = wallpaper.name
+            it[Keys.BUBBLE_ACCENT] = accent.name
+        }
+    }
+
+    suspend fun setRcsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.RCS_ENABLED] = enabled }
     }
 
     suspend fun setOtpSettings(autoDetect: Boolean, autoCopy: Boolean) {

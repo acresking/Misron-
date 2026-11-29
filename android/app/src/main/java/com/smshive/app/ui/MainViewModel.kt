@@ -4,6 +4,10 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Telephony
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,6 +20,8 @@ import com.smshive.app.data.model.ChatMessage
 import com.smshive.app.data.model.SimInfo
 import com.smshive.app.data.model.ThreadSummary
 import com.smshive.app.data.prefs.AppSettings
+import com.smshive.app.data.prefs.BubbleAccent
+import com.smshive.app.data.prefs.ChatWallpaper
 import com.smshive.app.data.prefs.ThemeMode
 import com.smshive.app.hive.HiveSyncService
 import com.smshive.app.hive.HiveUiState
@@ -91,8 +97,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _hiveTestStatus = MutableStateFlow<String?>(null)
     val hiveTestStatus: StateFlow<String?> = _hiveTestStatus.asStateFlow()
 
+    private val _selectedThreadIds = MutableStateFlow<Set<Long>>(emptySet())
+    val selectedThreadIds: StateFlow<Set<Long>> = _selectedThreadIds.asStateFlow()
+
+    private var activeObservedThreadId: Long = -1L
+
+    private val smsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            refreshAll()
+            if (activeObservedThreadId > 0L) {
+                openThread(activeObservedThreadId)
+            }
+        }
+    }
+
     init {
+        runCatching {
+            app.contentResolver.registerContentObserver(
+                Telephony.Sms.CONTENT_URI,
+                true,
+                smsObserver
+            )
+        }
         refreshAll()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        runCatching { app.contentResolver.unregisterContentObserver(smsObserver) }
     }
 
     fun refreshPermissionsAndDefault() {
@@ -163,6 +195,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openThread(threadId: Long) {
+        activeObservedThreadId = threadId
         viewModelScope.launch {
             val cfg = prefs.settings.first()
             smsRepo.markThreadRead(threadId)
@@ -173,6 +206,90 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             refreshAll()
         }
+    }
+
+    fun closeActiveThread() {
+        activeObservedThreadId = -1L
+    }
+
+    fun toggleSelectThread(threadId: Long) {
+        val current = _selectedThreadIds.value
+        _selectedThreadIds.value = if (threadId in current) current - threadId else current + threadId
+    }
+
+    fun selectAllThreads(ids: List<Long>) {
+        _selectedThreadIds.value = ids.toSet()
+    }
+
+    fun clearSelection() {
+        _selectedThreadIds.value = emptySet()
+    }
+
+    fun batchMarkRead() {
+        val ids = _selectedThreadIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            smsRepo.markAllRead(ids)
+            _selectedThreadIds.value = emptySet()
+            refreshAll()
+        }
+    }
+
+    fun batchArchive() {
+        val ids = _selectedThreadIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            ids.forEach { tid ->
+                val t = _threads.value.firstOrNull { it.threadId == tid } ?: return@forEach
+                ensureMeta(tid, t.address)
+                db.threadMetaDao().setArchived(tid, !t.isArchived)
+            }
+            _selectedThreadIds.value = emptySet()
+            refreshAll()
+        }
+    }
+
+    fun batchTrash() {
+        val ids = _selectedThreadIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            ids.forEach { tid ->
+                val t = _threads.value.firstOrNull { it.threadId == tid } ?: return@forEach
+                ensureMeta(tid, t.address)
+                db.threadMetaDao().setTrashed(tid, true)
+            }
+            _selectedThreadIds.value = emptySet()
+            refreshAll()
+        }
+    }
+
+    fun sendRichAttachment(
+        address: String,
+        body: String,
+        mediaUri: String?,
+        mediaMimeType: String?,
+        subscriptionId: Int,
+        onSent: (Long) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val isRcs = settings.value.rcsEnabled
+            val res = smsRepo.sendRichAttachment(address, body, mediaUri, mediaMimeType, subscriptionId, isRcs)
+            res.onSuccess { threadId ->
+                if (threadId > 0) openThread(threadId)
+                refreshAll()
+                onSent(threadId)
+            }.onFailure { err ->
+                Toast.makeText(app, "שגיאה בשליחה: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun setChatAppearance(wallpaper: ChatWallpaper, accent: BubbleAccent) {
+        viewModelScope.launch { prefs.setChatAppearance(wallpaper, accent) }
+    }
+
+    fun setRcsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefs.setRcsEnabled(enabled) }
     }
 
     fun sendSms(address: String, body: String, subscriptionId: Int, onSent: (Long) -> Unit = {}) {

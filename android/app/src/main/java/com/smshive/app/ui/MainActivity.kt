@@ -142,6 +142,7 @@ private fun MisronRoot(
     val threads by vm.threads.collectAsState()
     val sims by vm.sims.collectAsState()
     val contacts by vm.contacts.collectAsState()
+    val selectedThreadIds by vm.selectedThreadIds.collectAsState()
     val hiveState by vm.hiveState.collectAsState()
     val queuedCount by vm.queuedSyncCount.collectAsState()
     val templates by vm.templates.collectAsState()
@@ -208,6 +209,7 @@ private fun MisronRoot(
         Screen.INBOX -> InboxScreen(
             threads = threads,
             sims = sims,
+            selectedIds = selectedThreadIds,
             searchQuery = searchQuery,
             activeFilter = activeFilter,
             isDefaultSms = isDefaultSms,
@@ -223,6 +225,12 @@ private fun MisronRoot(
             onRequestDefaultSms = { requestDefaultSms(defaultSmsLauncher) },
             onDismissDefaultSmsBanner = vm::dismissDefaultSmsBanner,
             onMarkAllRead = vm::markAllRead,
+            onToggleSelectThread = vm::toggleSelectThread,
+            onSelectAllVisible = vm::selectAllThreads,
+            onClearSelection = vm::clearSelection,
+            onBatchMarkRead = vm::batchMarkRead,
+            onBatchArchive = vm::batchArchive,
+            onBatchTrash = vm::batchTrash,
             onSearchChange = vm::setSearchQuery,
             onFilterChange = vm::setFilter,
             onThreadClick = { t ->
@@ -263,9 +271,24 @@ private fun MisronRoot(
             contacts = contacts,
             initialSubId = activeSubId,
             templates = templates,
-            onBack = { currentScreen = Screen.INBOX },
+            wallpaper = settings.chatWallpaper,
+            bubbleAccent = settings.bubbleAccent,
+            rcsEnabled = settings.rcsEnabled,
+            onBack = {
+                vm.closeActiveThread()
+                currentScreen = Screen.INBOX
+            },
             onSend = { addr, body, subId ->
                 vm.sendSms(addr, body, subId) { newThreadId ->
+                    if (activeThreadId <= 0 && newThreadId > 0) {
+                        activeThreadId = newThreadId
+                        activeAddress = addr
+                        activeTitle = addr
+                    }
+                }
+            },
+            onSendAttachment = { addr, body, mediaUri, mimeType, subId ->
+                vm.sendRichAttachment(addr, body, mediaUri, mimeType, subId) { newThreadId ->
                     if (activeThreadId <= 0 && newThreadId > 0) {
                         activeThreadId = newThreadId
                         activeAddress = addr
@@ -279,7 +302,8 @@ private fun MisronRoot(
             onDeleteMessage = { msgId ->
                 if (activeThreadId > 0) vm.deleteMessage(msgId, activeThreadId)
             },
-            onUseTemplate = vm::useTemplate
+            onUseTemplate = vm::useTemplate,
+            onChangeAppearance = vm::setChatAppearance
         )
 
         Screen.HIVE -> HiveScreen(
@@ -324,6 +348,7 @@ private fun MisronRoot(
             onBack = { currentScreen = Screen.INBOX },
             onOpenHive = { currentScreen = Screen.HIVE },
             onThemeChange = vm::setThemeMode,
+            onRcsChange = vm::setRcsEnabled,
             onOtpChange = vm::setOtpSettings,
             onSpamShieldChange = vm::setSpamShield,
             onAddSpamRule = { pattern, isSender ->
