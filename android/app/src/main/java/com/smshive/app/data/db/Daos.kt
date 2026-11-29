@@ -37,6 +37,18 @@ interface ThreadMetaDao {
     @Query("UPDATE thread_meta SET isSpam = :spam, isNotSpam = :notSpam, updatedAt = :now WHERE threadId = :threadId")
     suspend fun setSpamStatus(threadId: Long, spam: Boolean, notSpam: Boolean, now: Long = System.currentTimeMillis())
 
+    @Query("UPDATE thread_meta SET isTrashed = :trashed, trashedAt = :trashedAt, updatedAt = :now WHERE threadId = :threadId")
+    suspend fun setTrashed(threadId: Long, trashed: Boolean, trashedAt: Long = if (trashed) System.currentTimeMillis() else 0L, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE thread_meta SET lastReadAt = :readAt, updatedAt = :now WHERE threadId = :threadId")
+    suspend fun setLastReadAt(threadId: Long, readAt: Long = System.currentTimeMillis(), now: Long = System.currentTimeMillis())
+
+    @Query("SELECT threadId FROM thread_meta WHERE isTrashed = 1")
+    suspend fun getTrashedThreadIds(): List<Long>
+
+    @Query("DELETE FROM thread_meta WHERE isTrashed = 1")
+    suspend fun deleteAllTrashedMeta()
+
     @Query("UPDATE thread_meta SET isMuted = :muted, updatedAt = :now WHERE threadId = :threadId")
     suspend fun setMuted(threadId: Long, muted: Boolean, now: Long = System.currentTimeMillis())
 

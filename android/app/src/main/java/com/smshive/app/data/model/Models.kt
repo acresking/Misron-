@@ -30,6 +30,7 @@ data class ThreadSummary(
     val isVaulted: Boolean = false,
     val isBlocked: Boolean = false,
     val isSpam: Boolean = false,
+    val isTrashed: Boolean = false,
     val preferredSubId: Int? = null,
     val detectedOtp: String? = null,
     val isMms: Boolean = false

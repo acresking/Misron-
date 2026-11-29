@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class InboxFilter {
-    ALL, UNREAD, OTP, ARCHIVED, SPAM
+    ALL, UNREAD, OTP, ARCHIVED, SPAM, TRASH
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -119,9 +119,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun markAllRead() {
         viewModelScope.launch {
-            smsRepo.markAllRead()
+            val ids = _threads.value.filter { it.unreadCount > 0 }.map { it.threadId }
+            smsRepo.markAllRead(ids)
             refreshAll()
             Toast.makeText(app, "כל ההודעות סומנו כנקראו", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun markThreadRead(thread: ThreadSummary) {
+        viewModelScope.launch {
+            ensureMeta(thread.threadId, thread.address)
+            smsRepo.markThreadRead(thread.threadId)
+            refreshAll()
         }
     }
 
@@ -276,9 +285,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun moveToTrash(thread: ThreadSummary) {
+        viewModelScope.launch {
+            ensureMeta(thread.threadId, thread.address)
+            db.threadMetaDao().setTrashed(thread.threadId, true)
+            refreshAll()
+            Toast.makeText(app, "השיחה הועברה לסל המחזור", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun restoreFromTrash(thread: ThreadSummary) {
+        viewModelScope.launch {
+            ensureMeta(thread.threadId, thread.address)
+            db.threadMetaDao().setTrashed(thread.threadId, false)
+            refreshAll()
+            Toast.makeText(app, "השיחה שוחזרה", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun emptyTrash() {
+        viewModelScope.launch {
+            val trashedIds = db.threadMetaDao().getTrashedThreadIds()
+            trashedIds.forEach { tid -> smsRepo.deleteThread(tid) }
+            db.threadMetaDao().deleteAllTrashedMeta()
+            refreshAll()
+            Toast.makeText(app, "סל המחזור רוקן", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun deleteThread(threadId: Long) {
         viewModelScope.launch {
             smsRepo.deleteThread(threadId)
+            db.threadMetaDao().setTrashed(threadId, false)
             refreshAll()
         }
     }

@@ -28,13 +28,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -59,14 +63,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.smshive.app.data.db.MessageTemplateEntity
 import com.smshive.app.data.model.ChatMessage
 import com.smshive.app.data.model.DeviceContact
@@ -106,11 +113,19 @@ fun ChatScreen(
     var showSimMenu by remember { mutableStateOf(false) }
     var showTemplatesSheet by remember { mutableStateOf(false) }
     var showScheduleDialog by remember { mutableStateOf(false) }
+    var showChatSearch by remember { mutableStateOf(false) }
+    var chatSearchQuery by remember { mutableStateOf("") }
+
+    val displayedMessages = remember(messages, chatSearchQuery) {
+        if (chatSearchQuery.isBlank()) messages
+        else messages.filter { it.body.contains(chatSearchQuery, ignoreCase = true) }
+    }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+    val coroutineScope = rememberCoroutineScope()
+    LaunchedEffect(displayedMessages.size) {
+        if (displayedMessages.isNotEmpty() && chatSearchQuery.isBlank()) {
+            listState.animateScrollToItem(displayedMessages.size - 1)
         }
     }
 
@@ -178,6 +193,17 @@ fun ChatScreen(
                     }
                 },
                 actions = {
+                    if (messages.isNotEmpty()) {
+                        IconButton(onClick = {
+                            showChatSearch = !showChatSearch
+                            if (!showChatSearch) chatSearchQuery = ""
+                        }) {
+                            Icon(
+                                if (showChatSearch) Icons.Default.Close else Icons.Default.Search,
+                                contentDescription = "חיפוש בשיחה"
+                            )
+                        }
+                    }
                     if (sims.isNotEmpty()) {
                         Box {
                             Surface(
@@ -227,6 +253,20 @@ fun ChatScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            if (showChatSearch) {
+                OutlinedTextField(
+                    value = chatSearchQuery,
+                    onValueChange = { chatSearchQuery = it },
+                    placeholder = { Text("חיפוש בתוך השיחה...") },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(16.dp)
+                )
+            }
+
             if (address.isBlank()) {
                 OutlinedTextField(
                     value = targetAddress,
@@ -294,28 +334,57 @@ fun ChatScreen(
                 }
             }
 
-            LazyColumn(
-                state = listState,
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .fillMaxWidth()
             ) {
-                itemsIndexed(messages, key = { _, it -> "msg_${it.id}_${it.timestamp}" }) { index, msg ->
-                    val prevMsg = messages.getOrNull(index - 1)
-                    val showDateHeader = prevMsg == null || !isSameDay(prevMsg.timestamp, msg.timestamp)
-                    if (showDateHeader) {
-                        DateDividerPill(msg.timestamp)
-                        Spacer(Modifier.height(6.dp))
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(displayedMessages, key = { _, it -> "msg_${it.id}_${it.timestamp}" }) { index, msg ->
+                        val prevMsg = displayedMessages.getOrNull(index - 1)
+                        val showDateHeader = prevMsg == null || !isSameDay(prevMsg.timestamp, msg.timestamp)
+                        if (showDateHeader) {
+                            DateDividerPill(msg.timestamp)
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        MessageBubble(
+                            msg = msg,
+                            sims = sims,
+                            onCopyOtp = onCopyOtp,
+                            onCopyMessage = onCopyMessage,
+                            onDeleteMessage = { onDeleteMessage(msg.id) }
+                        )
                     }
-                    MessageBubble(
-                        msg = msg,
-                        sims = sims,
-                        onCopyOtp = onCopyOtp,
-                        onCopyMessage = onCopyMessage,
-                        onDeleteMessage = { onDeleteMessage(msg.id) }
-                    )
+                }
+
+                if (listState.canScrollForward && displayedMessages.isNotEmpty()) {
+                    Surface(
+                        onClick = {
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(displayedMessages.size - 1)
+                            }
+                        },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        tonalElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(14.dp)
+                            .size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                contentDescription = "גלול לסוף",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
                 }
             }
 
@@ -525,6 +594,10 @@ private fun MessageBubble(
         sims.firstOrNull { it.subscriptionId == msg.subscriptionId }?.let { "SIM ${it.slotIndex + 1}" }
     } else null
     var showBubbleMenu by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
+    val firstUrl = remember(msg.body) {
+        Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE).find(msg.body)?.value
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -578,6 +651,34 @@ private fun MessageBubble(
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+
+                    if (firstUrl != null && !msg.isSpam) {
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            onClick = { runCatching { uriHandler.openUri(firstUrl) } },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.OpenInBrowser,
+                                    null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "פתח קישור",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
 
                     if (msg.detectedOtp != null && !msg.isSpam) {
                         Spacer(Modifier.height(8.dp))

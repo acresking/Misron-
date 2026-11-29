@@ -104,15 +104,15 @@ class SmsRepository(
                 val read = if (idxRead >= 0) c.getInt(idxRead) == 1 else true
                 val subId = if (idxSub >= 0) c.getInt(idxSub) else -1
 
-                if (!read && type == Telephony.Sms.MESSAGE_TYPE_INBOX) {
+                val meta = metaMap[threadId] ?: runCatching {
+                    db.threadMetaDao().getById(threadId)
+                }.getOrNull()?.also { metaMap[threadId] = it }
+
+                if (!read && type == Telephony.Sms.MESSAGE_TYPE_INBOX && date > (meta?.lastReadAt ?: 0L)) {
                     unreadCounts[threadId] = (unreadCounts[threadId] ?: 0) + 1
                 }
 
                 if (!threads.containsKey(threadId)) {
-                    val meta = metaMap[threadId] ?: runCatching {
-                        db.threadMetaDao().getById(threadId)
-                    }.getOrNull()?.also { metaMap[threadId] = it }
-
                     val contactName = resolveContactName(address)
                     val isKnown = !contactName.isNullOrBlank()
                     val isIncoming = type == Telephony.Sms.MESSAGE_TYPE_INBOX
@@ -139,6 +139,7 @@ class SmsRepository(
                             meta?.isSpam == true -> true
                             else -> autoSpam
                         },
+                        isTrashed = meta?.isTrashed ?: false,
                         preferredSubId = meta?.preferredSubId,
                         detectedOtp = otp
                     )
@@ -235,11 +236,104 @@ class SmsRepository(
                 )
             }
         }
-        messages
+        // Also merge MMS messages for this thread
+        val mmsCursor = runCatching {
+            context.contentResolver.query(
+                Telephony.Mms.CONTENT_URI,
+                arrayOf(
+                    Telephony.Mms._ID,
+                    Telephony.Mms.DATE,
+                    Telephony.Mms.MESSAGE_BOX,
+                    Telephony.Mms.SUBSCRIPTION_ID
+                ),
+                "${Telephony.Mms.THREAD_ID} = ?",
+                arrayOf(threadId.toString()),
+                "${Telephony.Mms.DATE} ASC"
+            )
+        }.getOrNull()
+
+        mmsCursor?.use { mc ->
+            val idxId = mc.getColumnIndex(Telephony.Mms._ID)
+            val idxDate = mc.getColumnIndex(Telephony.Mms.DATE)
+            val idxBox = mc.getColumnIndex(Telephony.Mms.MESSAGE_BOX)
+            val idxSub = mc.getColumnIndex(Telephony.Mms.SUBSCRIPTION_ID)
+            if (idxId >= 0 && idxDate >= 0) {
+                while (mc.moveToNext()) {
+                    val mmsId = mc.getLong(idxId)
+                    val dateSec = mc.getLong(idxDate)
+                    val timestampMs = if (dateSec < 1_000_000_000_000L) dateSec * 1000L else dateSec
+                    val box = if (idxBox >= 0) mc.getInt(idxBox) else Telephony.Mms.MESSAGE_BOX_INBOX
+                    val subId = if (idxSub >= 0) mc.getInt(idxSub) else -1
+                    val isIncoming = box == Telephony.Mms.MESSAGE_BOX_INBOX
+                    val (mmsText, mediaUri, mimeType) = readMmsParts(mmsId)
+
+                    messages += ChatMessage(
+                        id = -mmsId - 1_000_000L, // Avoid ID collision with SMS
+                        threadId = threadId,
+                        address = "",
+                        body = mmsText.ifBlank { if (mediaUri != null) "[הודעת מולטימדיה MMS]" else "[MMS]" },
+                        timestamp = timestampMs,
+                        isIncoming = isIncoming,
+                        status = if (isIncoming) MessageStatus.RECEIVED else MessageStatus.SENT,
+                        subscriptionId = subId,
+                        isMms = true,
+                        mediaUri = mediaUri,
+                        mediaMimeType = mimeType
+                    )
+                }
+            }
+        }
+
+        messages.sortedBy { it.timestamp }
     }
 
-    suspend fun markAllRead() = withContext(Dispatchers.IO) {
-        if (!isDefaultSmsApp()) return@withContext
+    private fun readMmsParts(mmsId: Long): Triple<String, String?, String?> {
+        var textBody = ""
+        var mediaUri: String? = null
+        var mediaMime: String? = null
+
+        runCatching {
+            val partUri = Uri.parse("content://mms/part")
+            context.contentResolver.query(
+                partUri,
+                arrayOf("_id", "ct", "text"),
+                "mid = ?",
+                arrayOf(mmsId.toString()),
+                null
+            )?.use { pc ->
+                val idxId = pc.getColumnIndex("_id")
+                val idxCt = pc.getColumnIndex("ct")
+                val idxText = pc.getColumnIndex("text")
+                while (pc.moveToNext()) {
+                    val partId = if (idxId >= 0) pc.getString(idxId) else null
+                    val ct = if (idxCt >= 0) pc.getString(idxCt).orEmpty() else ""
+                    if (ct == "text/plain" && idxText >= 0) {
+                        val t = pc.getString(idxText).orEmpty()
+                        if (t.isNotBlank()) textBody = if (textBody.isBlank()) t else "$textBody\n$t"
+                    } else if (ct.startsWith("image/") || ct.startsWith("video/") || ct.startsWith("audio/")) {
+                        if (partId != null) {
+                            mediaUri = "content://mms/part/$partId"
+                            mediaMime = ct
+                        }
+                    }
+                }
+            }
+        }
+        return Triple(textBody, mediaUri, mediaMime)
+    }
+
+    suspend fun markAllRead(threadIds: List<Long> = emptyList()) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        threadIds.forEach { tid ->
+            if (tid > 0L) {
+                val existing = runCatching { db.threadMetaDao().getById(tid) }.getOrNull()
+                if (existing == null) {
+                    runCatching { db.threadMetaDao().upsert(ThreadMetaEntity(threadId = tid, address = "", lastReadAt = now)) }
+                } else {
+                    runCatching { db.threadMetaDao().setLastReadAt(tid, now) }
+                }
+            }
+        }
         runCatching {
             val values = ContentValues().apply {
                 put(Telephony.Sms.READ, 1)
@@ -248,7 +342,19 @@ class SmsRepository(
             context.contentResolver.update(
                 Telephony.Sms.CONTENT_URI,
                 values,
-                "${Telephony.Sms.READ} = 0",
+                "${Telephony.Sms.READ} != 1",
+                null
+            )
+        }
+        runCatching {
+            val values = ContentValues().apply {
+                put(Telephony.Mms.READ, 1)
+                put(Telephony.Mms.SEEN, 1)
+            }
+            context.contentResolver.update(
+                Telephony.Mms.CONTENT_URI,
+                values,
+                "${Telephony.Mms.READ} != 1",
                 null
             )
         }
@@ -292,7 +398,14 @@ class SmsRepository(
     }
 
     suspend fun markThreadRead(threadId: Long) = withContext(Dispatchers.IO) {
-        if (!isDefaultSmsApp() || threadId <= 0L) return@withContext
+        if (threadId <= 0L) return@withContext
+        val now = System.currentTimeMillis()
+        val existing = runCatching { db.threadMetaDao().getById(threadId) }.getOrNull()
+        if (existing == null) {
+            runCatching { db.threadMetaDao().upsert(ThreadMetaEntity(threadId = threadId, address = "", lastReadAt = now)) }
+        } else {
+            runCatching { db.threadMetaDao().setLastReadAt(threadId, now) }
+        }
         runCatching {
             val values = ContentValues().apply {
                 put(Telephony.Sms.READ, 1)
@@ -301,7 +414,7 @@ class SmsRepository(
             context.contentResolver.update(
                 Telephony.Sms.CONTENT_URI,
                 values,
-                "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.READ} = 0",
+                "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.READ} != 1",
                 arrayOf(threadId.toString())
             )
         }

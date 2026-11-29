@@ -14,6 +14,9 @@ data class ThreadMetaEntity(
     val isBlocked: Boolean = false,
     val isSpam: Boolean = false,
     val isNotSpam: Boolean = false,
+    val isTrashed: Boolean = false,
+    val trashedAt: Long = 0L,
+    val lastReadAt: Long = 0L,
     val preferredSubId: Int? = null,
     val updatedAt: Long = System.currentTimeMillis()
 )

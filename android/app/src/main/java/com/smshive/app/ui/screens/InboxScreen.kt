@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Report
+import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
@@ -65,6 +66,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -125,27 +127,35 @@ fun InboxScreen(
     onToggleVault: (ThreadSummary) -> Unit,
     onToggleBlock: (ThreadSummary) -> Unit,
     onToggleSpam: (ThreadSummary) -> Unit,
+    onMarkThreadRead: (ThreadSummary) -> Unit,
+    onMoveToTrash: (ThreadSummary) -> Unit,
+    onRestoreFromTrash: (ThreadSummary) -> Unit,
+    onEmptyTrash: () -> Unit,
     onDeleteThread: (Long) -> Unit
 ) {
     val totalUnread = remember(threads) {
-        threads.filter { !it.isVaulted && !it.isArchived && !it.isSpam }.sumOf { it.unreadCount }
+        threads.filter { !it.isVaulted && !it.isArchived && !it.isSpam && !it.isTrashed }.sumOf { it.unreadCount }
     }
     val spamCount = remember(threads) {
-        threads.count { !it.isVaulted && (it.isSpam || it.isBlocked) }
+        threads.count { !it.isVaulted && !it.isTrashed && (it.isSpam || it.isBlocked) }
     }
     val otpCount = remember(threads) {
-        threads.count { !it.isVaulted && !it.isArchived && it.detectedOtp != null }
+        threads.count { !it.isVaulted && !it.isArchived && !it.isTrashed && it.detectedOtp != null }
+    }
+    val trashCount = remember(threads) {
+        threads.count { !it.isVaulted && it.isTrashed }
     }
 
     val filteredThreads = remember(threads, searchQuery, activeFilter) {
         threads.filter { t ->
             if (t.isVaulted) return@filter false
             val matchesFilter = when (activeFilter) {
-                InboxFilter.ALL -> !t.isArchived && !t.isSpam && !t.isBlocked
-                InboxFilter.UNREAD -> !t.isArchived && !t.isSpam && !t.isBlocked && t.unreadCount > 0
-                InboxFilter.OTP -> !t.isArchived && !t.isSpam && t.detectedOtp != null
-                InboxFilter.ARCHIVED -> t.isArchived
-                InboxFilter.SPAM -> t.isSpam || t.isBlocked
+                InboxFilter.ALL -> !t.isTrashed && !t.isArchived && !t.isSpam && !t.isBlocked
+                InboxFilter.UNREAD -> !t.isTrashed && !t.isArchived && !t.isSpam && !t.isBlocked && t.unreadCount > 0
+                InboxFilter.OTP -> !t.isTrashed && !t.isArchived && !t.isSpam && t.detectedOtp != null
+                InboxFilter.ARCHIVED -> !t.isTrashed && t.isArchived
+                InboxFilter.SPAM -> !t.isTrashed && (t.isSpam || t.isBlocked)
+                InboxFilter.TRASH -> t.isTrashed
             }
             if (!matchesFilter) return@filter false
             if (searchQuery.isBlank()) return@filter true
@@ -201,7 +211,7 @@ fun InboxScreen(
                     }
                 },
                 actions = {
-                    if (totalUnread > 0 && isDefaultSms) {
+                    if (totalUnread > 0) {
                         IconButton(onClick = onMarkAllRead) {
                             Icon(Icons.Default.DoneAll, contentDescription = "סמן הכל כנקרא")
                         }
@@ -370,6 +380,37 @@ fun InboxScreen(
                     label = { Text("ארכיון") },
                     colors = chipColors
                 )
+                FilterChip(
+                    selected = activeFilter == InboxFilter.TRASH,
+                    onClick = { onFilterChange(InboxFilter.TRASH) },
+                    label = { Text(if (trashCount > 0) "סל מחזור ($trashCount)" else "סל מחזור") },
+                    leadingIcon = {
+                        Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp))
+                    },
+                    colors = chipColors
+                )
+            }
+
+            if (activeFilter == InboxFilter.TRASH && trashCount > 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "שיחות בסל המחזור",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = onEmptyTrash,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("רוקן סל מחזור")
+                    }
+                }
             }
 
             if (filteredThreads.isEmpty()) {
@@ -398,30 +439,48 @@ fun InboxScreen(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(filteredThreads, key = { "thread_${it.threadId}" }) { thread ->
+                    items(filteredThreads, key = { "thread_${it.threadId}_${it.isArchived}_${it.isTrashed}" }) { thread ->
                         val dismissState = rememberSwipeToDismissBoxState(
-                            confirmValueChange = { value ->
-                                if (value == SwipeToDismissBoxValue.EndToStart || value == SwipeToDismissBoxValue.StartToEnd) {
-                                    onToggleArchive(thread)
-                                    true
-                                } else false
-                            }
+                            confirmValueChange = { it != SwipeToDismissBoxValue.Settled }
                         )
+                        LaunchedEffect(dismissState.currentValue) {
+                            when (dismissState.currentValue) {
+                                SwipeToDismissBoxValue.StartToEnd -> {
+                                    onToggleArchive(thread)
+                                    dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                                }
+                                SwipeToDismissBoxValue.EndToStart -> {
+                                    if (thread.isTrashed) {
+                                        onDeleteThread(thread.threadId)
+                                    } else {
+                                        onMoveToTrash(thread)
+                                    }
+                                    dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                                }
+                                SwipeToDismissBoxValue.Settled -> {}
+                            }
+                        }
                         SwipeToDismissBox(
                             state = dismissState,
                             backgroundContent = {
+                                val dir = dismissState.dismissDirection
+                                val isDelete = dir == SwipeToDismissBoxValue.EndToStart
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clip(RoundedCornerShape(20.dp))
-                                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f))
+                                        .background(
+                                            if (isDelete) MaterialTheme.colorScheme.errorContainer
+                                            else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                        )
                                         .padding(horizontal = 20.dp),
-                                    contentAlignment = Alignment.CenterEnd
+                                    contentAlignment = if (isDelete) Alignment.CenterEnd else Alignment.CenterStart
                                 ) {
                                     Icon(
-                                        Icons.Default.Archive,
-                                        contentDescription = "ארכיון",
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                        imageVector = if (isDelete) Icons.Default.Delete else Icons.Default.Archive,
+                                        contentDescription = if (isDelete) "מחיקה לסל מחזור" else "ארכיון",
+                                        tint = if (isDelete) MaterialTheme.colorScheme.onErrorContainer
+                                        else MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                 }
                             }
@@ -436,6 +495,9 @@ fun InboxScreen(
                                 onToggleVault = { onToggleVault(thread) },
                                 onToggleBlock = { onToggleBlock(thread) },
                                 onToggleSpam = { onToggleSpam(thread) },
+                                onMarkRead = { onMarkThreadRead(thread) },
+                                onMoveToTrash = { onMoveToTrash(thread) },
+                                onRestoreFromTrash = { onRestoreFromTrash(thread) },
                                 onDelete = { onDeleteThread(thread.threadId) }
                             )
                         }
@@ -502,6 +564,9 @@ private fun ThreadRowCard(
     onToggleVault: () -> Unit,
     onToggleBlock: () -> Unit,
     onToggleSpam: () -> Unit,
+    onMarkRead: () -> Unit,
+    onMoveToTrash: () -> Unit,
+    onRestoreFromTrash: () -> Unit,
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -709,36 +774,56 @@ private fun ThreadRowCard(
                     Icon(Icons.Default.MoreVert, contentDescription = "אפשרויות")
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text(if (thread.isPinned) "בטל הצמדה" else "הצמד שיחה") },
-                        leadingIcon = { Icon(Icons.Default.PushPin, null) },
-                        onClick = { menuOpen = false; onTogglePin() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (thread.isArchived) "הוצא מארכיון" else "העבר לארכיון") },
-                        leadingIcon = { Icon(Icons.Default.Archive, null) },
-                        onClick = { menuOpen = false; onToggleArchive() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("העבר לכספת הפרטית") },
-                        leadingIcon = { Icon(Icons.Default.Lock, null) },
-                        onClick = { menuOpen = false; onToggleVault() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (thread.isSpam) "סמן כלא ספאם" else "דווח כספאם") },
-                        leadingIcon = { Icon(Icons.Default.Report, null) },
-                        onClick = { menuOpen = false; onToggleSpam() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (thread.isBlocked) "בטל חסימה" else "חסום שולח") },
-                        leadingIcon = { Icon(Icons.Default.Block, null) },
-                        onClick = { menuOpen = false; onToggleBlock() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("מחק שיחה", color = MaterialTheme.colorScheme.error) },
-                        leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
-                        onClick = { menuOpen = false; onDelete() }
-                    )
+                    if (thread.unreadCount > 0) {
+                        DropdownMenuItem(
+                            text = { Text("סמן כנקרא") },
+                            leadingIcon = { Icon(Icons.Default.DoneAll, null) },
+                            onClick = { menuOpen = false; onMarkRead() }
+                        )
+                    }
+                    if (thread.isTrashed) {
+                        DropdownMenuItem(
+                            text = { Text("שחזר שיחה") },
+                            leadingIcon = { Icon(Icons.Default.RestoreFromTrash, null) },
+                            onClick = { menuOpen = false; onRestoreFromTrash() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("מחק לצמיתות", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { menuOpen = false; onDelete() }
+                        )
+                    } else {
+                        DropdownMenuItem(
+                            text = { Text(if (thread.isPinned) "בטל הצמדה" else "הצמד שיחה") },
+                            leadingIcon = { Icon(Icons.Default.PushPin, null) },
+                            onClick = { menuOpen = false; onTogglePin() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (thread.isArchived) "הוצא מארכיון" else "העבר לארכיון") },
+                            leadingIcon = { Icon(Icons.Default.Archive, null) },
+                            onClick = { menuOpen = false; onToggleArchive() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("העבר לכספת הפרטית") },
+                            leadingIcon = { Icon(Icons.Default.Lock, null) },
+                            onClick = { menuOpen = false; onToggleVault() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (thread.isSpam) "סמן כלא ספאם" else "דווח כספאם") },
+                            leadingIcon = { Icon(Icons.Default.Report, null) },
+                            onClick = { menuOpen = false; onToggleSpam() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (thread.isBlocked) "בטל חסימה" else "חסום שולח") },
+                            leadingIcon = { Icon(Icons.Default.Block, null) },
+                            onClick = { menuOpen = false; onToggleBlock() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("העבר לסל מחזור", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { menuOpen = false; onMoveToTrash() }
+                        )
+                    }
                 }
             }
         }

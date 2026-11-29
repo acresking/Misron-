@@ -248,6 +248,10 @@ private fun MisronRoot(
             onToggleVault = vm::toggleVault,
             onToggleBlock = vm::toggleBlock,
             onToggleSpam = vm::toggleSpam,
+            onMarkThreadRead = vm::markThreadRead,
+            onMoveToTrash = vm::moveToTrash,
+            onRestoreFromTrash = vm::restoreFromTrash,
+            onEmptyTrash = vm::emptyTrash,
             onDeleteThread = vm::deleteThread
         )
 
