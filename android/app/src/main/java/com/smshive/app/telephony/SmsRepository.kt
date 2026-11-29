@@ -114,10 +114,11 @@ class SmsRepository(
                     }.getOrNull()?.also { metaMap[threadId] = it }
 
                     val contactName = resolveContactName(address)
+                    val isKnown = !contactName.isNullOrBlank()
                     val isIncoming = type == Telephony.Sms.MESSAGE_TYPE_INBOX
                     val otp = if (detectOtp && isIncoming) OtpDetector.extractOtp(body) else null
-                    val autoSpam = if (spamShieldEnabled && isIncoming) {
-                        SpamDetector.evaluate(address, body, spamRules).isSpam
+                    val autoSpam = if (spamShieldEnabled && isIncoming && meta?.isNotSpam != true) {
+                        SpamDetector.evaluate(address, body, spamRules, isKnownContact = isKnown).isSpam
                     } else false
 
                     threads[threadId] = ThreadSummary(
@@ -133,7 +134,11 @@ class SmsRepository(
                         isMuted = meta?.isMuted ?: false,
                         isVaulted = meta?.isVaulted ?: false,
                         isBlocked = meta?.isBlocked ?: false,
-                        isSpam = meta?.isSpam ?: autoSpam,
+                        isSpam = when {
+                            meta?.isNotSpam == true -> false
+                            meta?.isSpam == true -> true
+                            else -> autoSpam
+                        },
                         preferredSubId = meta?.preferredSubId,
                         detectedOtp = otp
                     )
@@ -209,8 +214,10 @@ class SmsRepository(
                 }
 
                 val otp = if (detectOtp && isIncoming) OtpDetector.extractOtp(body) else null
-                val spamVerdict = if (spamShieldEnabled && isIncoming) {
-                    SpamDetector.evaluate(address, body, spamRules)
+                val meta = runCatching { db.threadMetaDao().getById(threadId) }.getOrNull()
+                val isKnown = !resolveContactName(address).isNullOrBlank()
+                val spamVerdict = if (spamShieldEnabled && isIncoming && meta?.isNotSpam != true) {
+                    SpamDetector.evaluate(address, body, spamRules, isKnownContact = isKnown)
                 } else null
 
                 messages += ChatMessage(
@@ -229,6 +236,59 @@ class SmsRepository(
             }
         }
         messages
+    }
+
+    suspend fun markAllRead() = withContext(Dispatchers.IO) {
+        if (!isDefaultSmsApp()) return@withContext
+        runCatching {
+            val values = ContentValues().apply {
+                put(Telephony.Sms.READ, 1)
+                put(Telephony.Sms.SEEN, 1)
+            }
+            context.contentResolver.update(
+                Telephony.Sms.CONTENT_URI,
+                values,
+                "${Telephony.Sms.READ} = 0",
+                null
+            )
+        }
+    }
+
+    suspend fun loadContacts(): List<com.smshive.app.data.model.DeviceContact> = withContext(Dispatchers.IO) {
+        val hasContacts = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasContacts) return@withContext emptyList()
+
+        val result = linkedMapOf<String, com.smshive.app.data.model.DeviceContact>()
+        runCatching {
+            context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null,
+                null,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+            )?.use { c ->
+                val idxName = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val idxNum = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                if (idxName < 0 || idxNum < 0) return@use
+                while (c.moveToNext()) {
+                    val name = c.getString(idxName).orEmpty().trim()
+                    val num = c.getString(idxNum).orEmpty().trim()
+                    if (num.isNotBlank() && !result.containsKey(num)) {
+                        result[num] = com.smshive.app.data.model.DeviceContact(
+                            name = name.ifBlank { num },
+                            phoneNumber = num
+                        )
+                    }
+                }
+            }
+        }
+        result.values.toList()
     }
 
     suspend fun markThreadRead(threadId: Long) = withContext(Dispatchers.IO) {

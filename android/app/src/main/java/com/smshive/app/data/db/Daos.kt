@@ -34,8 +34,8 @@ interface ThreadMetaDao {
     @Query("UPDATE thread_meta SET isBlocked = :blocked, updatedAt = :now WHERE threadId = :threadId")
     suspend fun setBlocked(threadId: Long, blocked: Boolean, now: Long = System.currentTimeMillis())
 
-    @Query("UPDATE thread_meta SET isSpam = :spam, updatedAt = :now WHERE threadId = :threadId")
-    suspend fun setSpam(threadId: Long, spam: Boolean, now: Long = System.currentTimeMillis())
+    @Query("UPDATE thread_meta SET isSpam = :spam, isNotSpam = :notSpam, updatedAt = :now WHERE threadId = :threadId")
+    suspend fun setSpamStatus(threadId: Long, spam: Boolean, notSpam: Boolean, now: Long = System.currentTimeMillis())
 
     @Query("UPDATE thread_meta SET isMuted = :muted, updatedAt = :now WHERE threadId = :threadId")
     suspend fun setMuted(threadId: Long, muted: Boolean, now: Long = System.currentTimeMillis())

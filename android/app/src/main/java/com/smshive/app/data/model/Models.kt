@@ -55,3 +55,8 @@ data class ChatMessage(
     val spamReason: String? = null,
     val syncState: SyncState = SyncState.LOCAL_ONLY
 )
+
+data class DeviceContact(
+    val name: String,
+    val phoneNumber: String
+)

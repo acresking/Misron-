@@ -67,6 +67,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _sims = MutableStateFlow<List<SimInfo>>(emptyList())
     val sims: StateFlow<List<SimInfo>> = _sims.asStateFlow()
 
+    private val _contacts = MutableStateFlow<List<com.smshive.app.data.model.DeviceContact>>(emptyList())
+    val contacts: StateFlow<List<com.smshive.app.data.model.DeviceContact>> = _contacts.asStateFlow()
+
     private val _currentMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val currentMessages: StateFlow<List<ChatMessage>> = _currentMessages.asStateFlow()
 
@@ -108,6 +111,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 detectOtp = cfg.otpAutoDetect,
                 spamShieldEnabled = cfg.spamShieldEnabled
             )
+            if (_contacts.value.isEmpty()) {
+                _contacts.value = smsRepo.loadContacts()
+            }
+        }
+    }
+
+    fun markAllRead() {
+        viewModelScope.launch {
+            smsRepo.markAllRead()
+            refreshAll()
+            Toast.makeText(app, "כל ההודעות סומנו כנקראו", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun dismissDefaultSmsBanner() {
+        viewModelScope.launch {
+            prefs.setDismissDefaultSmsBanner(true)
+        }
+    }
+
+    fun copyText(text: String) {
+        val cb = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cb.setPrimaryClip(ClipData.newPlainText("Message", text))
+        Toast.makeText(app, "הטקסט הועתק", Toast.LENGTH_SHORT).show()
+    }
+
+    fun deleteMessage(messageId: Long, threadId: Long) {
+        viewModelScope.launch {
+            smsRepo.deleteMessage(messageId)
+            openThread(threadId)
+            refreshAll()
         }
     }
 
@@ -224,7 +258,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleSpam(thread: ThreadSummary) {
         viewModelScope.launch {
             ensureMeta(thread.threadId, thread.address)
-            db.threadMetaDao().setSpam(thread.threadId, !thread.isSpam)
+            val newSpam = !thread.isSpam
+            db.threadMetaDao().setSpamStatus(
+                threadId = thread.threadId,
+                spam = newSpam,
+                notSpam = !newSpam
+            )
             refreshAll()
         }
     }

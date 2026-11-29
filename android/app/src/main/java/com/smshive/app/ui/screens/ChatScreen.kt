@@ -1,7 +1,10 @@
 package com.smshive.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,13 +14,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -64,9 +69,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.smshive.app.data.db.MessageTemplateEntity
 import com.smshive.app.data.model.ChatMessage
+import com.smshive.app.data.model.DeviceContact
 import com.smshive.app.data.model.MessageStatus
 import com.smshive.app.data.model.SimInfo
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -77,16 +84,20 @@ fun ChatScreen(
     address: String,
     messages: List<ChatMessage>,
     sims: List<SimInfo>,
+    contacts: List<DeviceContact>,
     initialSubId: Int,
     templates: List<MessageTemplateEntity>,
     onBack: () -> Unit,
     onSend: (address: String, body: String, subId: Int) -> Unit,
     onSchedule: (address: String, body: String, delayMinutes: Long, subId: Int) -> Unit,
     onCopyOtp: (String) -> Unit,
+    onCopyMessage: (String) -> Unit,
+    onDeleteMessage: (Long) -> Unit,
     onUseTemplate: (MessageTemplateEntity) -> Unit
 ) {
     var draft by remember { mutableStateOf("") }
     var targetAddress by remember(address) { mutableStateOf(address) }
+    var selectedContactName by remember(address) { mutableStateOf("") }
     var selectedSubId by remember(initialSubId, sims) {
         mutableIntStateOf(
             if (initialSubId > 0) initialSubId else sims.firstOrNull()?.subscriptionId ?: -1
@@ -104,6 +115,18 @@ fun ChatScreen(
     }
 
     val activeSim = sims.firstOrNull { it.subscriptionId == selectedSubId }
+    val matchingContacts = remember(targetAddress, contacts, address) {
+        if (address.isNotBlank() || selectedContactName.isNotBlank()) {
+            emptyList()
+        } else if (targetAddress.isBlank()) {
+            contacts.take(8)
+        } else {
+            contacts.filter {
+                it.name.contains(targetAddress, ignoreCase = true) ||
+                    it.phoneNumber.contains(targetAddress)
+            }.take(8)
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -120,16 +143,18 @@ fun ChatScreen(
                 },
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (address.isNotBlank()) {
+                        val headerTitle = selectedContactName.ifBlank { title }.ifBlank { "הודעה חדשה" }
+                        val headerAddr = address.ifBlank { targetAddress }
+                        if (headerAddr.isNotBlank()) {
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(avatarGradientFor(address)),
+                                    .background(avatarGradientFor(headerAddr)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = title.take(1).uppercase(),
+                                    text = headerTitle.take(1).uppercase(),
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -138,13 +163,13 @@ fun ChatScreen(
                         }
                         Column {
                             Text(
-                                text = title.ifBlank { "הודעה חדשה" },
+                                text = headerTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
-                            if (address.isNotBlank() && title != address) {
+                            if (headerAddr.isNotBlank() && headerTitle != headerAddr) {
                                 Text(
-                                    text = address,
+                                    text = headerAddr,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -205,14 +230,68 @@ fun ChatScreen(
             if (address.isBlank()) {
                 OutlinedTextField(
                     value = targetAddress,
-                    onValueChange = { targetAddress = it },
-                    label = { Text("מספר טלפון או נמען") },
+                    onValueChange = {
+                        targetAddress = it
+                        selectedContactName = ""
+                    },
+                    label = { Text("שם איש קשר או מספר טלפון") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     shape = RoundedCornerShape(16.dp)
                 )
+
+                if (matchingContacts.isNotEmpty()) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 200.dp)
+                            .padding(horizontal = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        itemsIndexed(matchingContacts, key = { i, c -> "${i}_${c.phoneNumber}" }) { _, c ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        targetAddress = c.phoneNumber
+                                        selectedContactName = c.name
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(avatarGradientFor(c.phoneNumber)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            c.name.take(1).uppercase(),
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(c.name, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            c.phoneNumber,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             LazyColumn(
@@ -223,8 +302,20 @@ fun ChatScreen(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(messages, key = { "msg_${it.id}_${it.timestamp}" }) { msg ->
-                    MessageBubble(msg = msg, sims = sims, onCopyOtp = onCopyOtp)
+                itemsIndexed(messages, key = { _, it -> "msg_${it.id}_${it.timestamp}" }) { index, msg ->
+                    val prevMsg = messages.getOrNull(index - 1)
+                    val showDateHeader = prevMsg == null || !isSameDay(prevMsg.timestamp, msg.timestamp)
+                    if (showDateHeader) {
+                        DateDividerPill(msg.timestamp)
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    MessageBubble(
+                        msg = msg,
+                        sims = sims,
+                        onCopyOtp = onCopyOtp,
+                        onCopyMessage = onCopyMessage,
+                        onDeleteMessage = { onDeleteMessage(msg.id) }
+                    )
                 }
             }
 
@@ -234,79 +325,94 @@ fun ChatScreen(
                 tonalElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    IconButton(onClick = { showTemplatesSheet = true }) {
-                        Icon(
-                            Icons.Default.FlashOn,
-                            contentDescription = "תבניות מהירות",
-                            tint = MaterialTheme.colorScheme.primary
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (draft.isNotEmpty()) {
+                        val isUnicode = draft.any { it.code > 127 }
+                        val limit = if (isUnicode) 70 else 160
+                        val parts = ((draft.length - 1) / limit) + 1
+                        Text(
+                            text = "${draft.length}/$limit ($parts SMS)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .padding(horizontal = 18.dp, vertical = 2.dp)
                         )
                     }
-                    IconButton(
-                        onClick = {
-                            if (draft.isNotBlank() && targetAddress.isNotBlank()) {
-                                showScheduleDialog = true
-                            }
-                        }
-                    ) {
-                        Icon(
-                            Icons.Default.Schedule,
-                            contentDescription = "תזמון שליחה",
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        placeholder = { Text("כתוב הודעה...") },
-                        maxLines = 5,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
-                            unfocusedBorderColor = Color.Transparent
-                        ),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(24.dp)
-                    )
-
-                    Spacer(Modifier.width(8.dp))
-
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        Color(0xFF0EA5E9),
-                                        Color(0xFF6366F1)
-                                    )
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.Bottom
                     ) {
+                        IconButton(onClick = { showTemplatesSheet = true }) {
+                            Icon(
+                                Icons.Default.FlashOn,
+                                contentDescription = "תבניות מהירות",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         IconButton(
                             onClick = {
-                                val text = draft.trim()
-                                val dest = targetAddress.trim()
-                                if (text.isNotEmpty() && dest.isNotEmpty()) {
-                                    onSend(dest, text, selectedSubId)
-                                    draft = ""
+                                if (draft.isNotBlank() && targetAddress.isNotBlank()) {
+                                    showScheduleDialog = true
                                 }
                             }
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "שלח",
-                                tint = Color.White
+                                Icons.Default.Schedule,
+                                contentDescription = "תזמון שליחה",
+                                tint = MaterialTheme.colorScheme.secondary
                             )
+                        }
+
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            placeholder = { Text("כתוב הודעה...") },
+                            maxLines = 5,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                unfocusedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(24.dp)
+                        )
+
+                        Spacer(Modifier.width(8.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color(0xFF0EA5E9),
+                                            Color(0xFF6366F1)
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    val text = draft.trim()
+                                    val dest = targetAddress.trim()
+                                    if (text.isNotEmpty() && dest.isNotEmpty()) {
+                                        onSend(dest, text, selectedSubId)
+                                        draft = ""
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "שלח",
+                                    tint = Color.White
+                                )
+                            }
                         }
                     }
                 }
@@ -386,128 +492,189 @@ fun ChatScreen(
 }
 
 @Composable
+private fun DateDividerPill(timestamp: Long) {
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+        ) {
+            Text(
+                text = formatDayLabel(timestamp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun MessageBubble(
     msg: ChatMessage,
     sims: List<SimInfo>,
-    onCopyOtp: (String) -> Unit
+    onCopyOtp: (String) -> Unit,
+    onCopyMessage: (String) -> Unit,
+    onDeleteMessage: () -> Unit
 ) {
     val isOutgoing = !msg.isIncoming
     val simSlot = if (sims.size > 1) {
         sims.firstOrNull { it.subscriptionId == msg.subscriptionId }?.let { "SIM ${it.slotIndex + 1}" }
     } else null
+    var showBubbleMenu by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
     ) {
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 20.dp,
-                topEnd = 20.dp,
-                bottomStart = if (isOutgoing) 20.dp else 6.dp,
-                bottomEnd = if (isOutgoing) 6.dp else 20.dp
-            ),
-            color = if (isOutgoing) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-            border = if (msg.isSpam) {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
-            } else null,
-            modifier = Modifier.widthIn(max = 315.dp)
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                if (msg.isSpam) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.Warning,
-                            null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            msg.spamReason ?: "חשד לספאם / פישינג",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                }
-
-                Text(
-                    text = msg.body,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                if (msg.detectedOtp != null && !msg.isSpam) {
-                    Spacer(Modifier.height(8.dp))
-                    Surface(
-                        onClick = { onCopyOtp(msg.detectedOtp) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+        Box {
+            Surface(
+                shape = RoundedCornerShape(
+                    topStart = 20.dp,
+                    topEnd = 20.dp,
+                    bottomStart = if (isOutgoing) 20.dp else 6.dp,
+                    bottomEnd = if (isOutgoing) 6.dp else 20.dp
+                ),
+                color = if (isOutgoing) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                border = if (msg.isSpam) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
+                } else null,
+                modifier = Modifier
+                    .widthIn(max = 315.dp)
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = { showBubbleMenu = true }
+                    )
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    if (msg.isSpam) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                Icons.Default.ContentCopy,
+                                Icons.Default.Warning,
                                 null,
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(14.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
-                                "העתק קוד ${msg.detectedOtp}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
+                                msg.spamReason ?: "חשד לספאם / פישינג",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
+
+                    Text(
+                        text = msg.body,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    if (msg.detectedOtp != null && !msg.isSpam) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            onClick = { onCopyOtp(msg.detectedOtp) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.ContentCopy,
+                                    null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "העתק קוד ${msg.detectedOtp}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.timestamp)),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (simSlot != null) {
+                            Text(
+                                text = simSlot,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                    }
-                }
-
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.timestamp)),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (simSlot != null) {
-                        Text(
-                            text = simSlot,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    if (isOutgoing) {
-                        val icon = when (msg.status) {
-                            MessageStatus.DELIVERED -> Icons.Default.DoneAll
-                            MessageStatus.FAILED -> Icons.Default.ErrorOutline
-                            else -> Icons.Default.Done
-                        }
-                        Icon(
-                            icon,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = if (msg.status == MessageStatus.FAILED) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.primary
+                        if (isOutgoing) {
+                            val icon = when (msg.status) {
+                                MessageStatus.DELIVERED -> Icons.Default.DoneAll
+                                MessageStatus.FAILED -> Icons.Default.ErrorOutline
+                                else -> Icons.Default.Done
                             }
-                        )
+                            Icon(
+                                icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = if (msg.status == MessageStatus.FAILED) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                            )
+                        }
                     }
                 }
             }
+
+            DropdownMenu(
+                expanded = showBubbleMenu,
+                onDismissRequest = { showBubbleMenu = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("העתק הודעה") },
+                    leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
+                    onClick = { showBubbleMenu = false; onCopyMessage(msg.body) }
+                )
+                DropdownMenuItem(
+                    text = { Text("מחק הודעה", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                    onClick = { showBubbleMenu = false; onDeleteMessage() }
+                )
+            }
         }
     }
+}
+
+private fun isSameDay(ts1: Long, ts2: Long): Boolean {
+    val c1 = Calendar.getInstance().apply { timeInMillis = ts1 }
+    val c2 = Calendar.getInstance().apply { timeInMillis = ts2 }
+    return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
+        c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
+}
+
+private fun formatDayLabel(ts: Long): String {
+    val now = System.currentTimeMillis()
+    if (isSameDay(ts, now)) return "היום"
+    if (isSameDay(ts, now - 86_400_000L)) return "אתמול"
+    return SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(ts))
 }

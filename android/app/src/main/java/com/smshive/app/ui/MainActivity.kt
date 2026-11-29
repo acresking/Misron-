@@ -141,6 +141,7 @@ private fun MisronRoot(
     val settings by vm.settings.collectAsState()
     val threads by vm.threads.collectAsState()
     val sims by vm.sims.collectAsState()
+    val contacts by vm.contacts.collectAsState()
     val hiveState by vm.hiveState.collectAsState()
     val queuedCount by vm.queuedSyncCount.collectAsState()
     val templates by vm.templates.collectAsState()
@@ -210,6 +211,7 @@ private fun MisronRoot(
             searchQuery = searchQuery,
             activeFilter = activeFilter,
             isDefaultSms = isDefaultSms,
+            dismissDefaultSmsBanner = settings.dismissDefaultSmsBanner,
             hasPermissions = hasPermissions,
             onRequestPermissions = {
                 if (askedOnce && !shouldShowRationale(Manifest.permission.READ_SMS)) {
@@ -219,6 +221,8 @@ private fun MisronRoot(
                 }
             },
             onRequestDefaultSms = { requestDefaultSms(defaultSmsLauncher) },
+            onDismissDefaultSmsBanner = vm::dismissDefaultSmsBanner,
+            onMarkAllRead = vm::markAllRead,
             onSearchChange = vm::setSearchQuery,
             onFilterChange = vm::setFilter,
             onThreadClick = { t ->
@@ -252,6 +256,7 @@ private fun MisronRoot(
             address = activeAddress,
             messages = if (activeThreadId > 0) messages else emptyList(),
             sims = sims,
+            contacts = contacts,
             initialSubId = activeSubId,
             templates = templates,
             onBack = { currentScreen = Screen.INBOX },
@@ -266,6 +271,10 @@ private fun MisronRoot(
             },
             onSchedule = vm::scheduleSms,
             onCopyOtp = vm::copyOtp,
+            onCopyMessage = vm::copyText,
+            onDeleteMessage = { msgId ->
+                if (activeThreadId > 0) vm.deleteMessage(msgId, activeThreadId)
+            },
             onUseTemplate = vm::useTemplate
         )
 

@@ -23,6 +23,7 @@ data class AppSettings(
     val spamShieldEnabled: Boolean = true,
     val vaultPinHash: String = "",
     val vaultBiometricEnabled: Boolean = true,
+    val dismissDefaultSmsBanner: Boolean = false,
     val hiveEnabled: Boolean = false,
     val serverUrl: String = "",
     val deviceId: String = "",
@@ -43,6 +44,7 @@ class AppPreferences(private val context: Context) {
         val SPAM_SHIELD = booleanPreferencesKey("spam_shield")
         val VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
         val VAULT_BIOMETRIC = booleanPreferencesKey("vault_biometric")
+        val DISMISS_DEFAULT_BANNER = booleanPreferencesKey("dismiss_default_banner")
 
         val HIVE_ENABLED = booleanPreferencesKey("hive_enabled")
         val SERVER_URL = stringPreferencesKey("server_url")
@@ -67,6 +69,7 @@ class AppPreferences(private val context: Context) {
             spamShieldEnabled = prefs[Keys.SPAM_SHIELD] ?: true,
             vaultPinHash = prefs[Keys.VAULT_PIN_HASH] ?: "",
             vaultBiometricEnabled = prefs[Keys.VAULT_BIOMETRIC] ?: true,
+            dismissDefaultSmsBanner = prefs[Keys.DISMISS_DEFAULT_BANNER] ?: false,
             hiveEnabled = prefs[Keys.HIVE_ENABLED] ?: false,
             serverUrl = prefs[Keys.SERVER_URL] ?: "",
             deviceId = prefs[Keys.DEVICE_ID] ?: "",
@@ -115,6 +118,10 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setVaultBiometric(enabled: Boolean) {
         context.dataStore.edit { it[Keys.VAULT_BIOMETRIC] = enabled }
+    }
+
+    suspend fun setDismissDefaultSmsBanner(dismiss: Boolean) {
+        context.dataStore.edit { it[Keys.DISMISS_DEFAULT_BANNER] = dismiss }
     }
 
     suspend fun updateHiveConfig(

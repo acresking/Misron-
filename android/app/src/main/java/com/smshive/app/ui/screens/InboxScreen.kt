@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
@@ -57,9 +58,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,9 +107,12 @@ fun InboxScreen(
     searchQuery: String,
     activeFilter: InboxFilter,
     isDefaultSms: Boolean,
+    dismissDefaultSmsBanner: Boolean,
     hasPermissions: Boolean,
     onRequestPermissions: () -> Unit,
     onRequestDefaultSms: () -> Unit,
+    onDismissDefaultSmsBanner: () -> Unit,
+    onMarkAllRead: () -> Unit,
     onSearchChange: (String) -> Unit,
     onFilterChange: (InboxFilter) -> Unit,
     onThreadClick: (ThreadSummary) -> Unit,
@@ -194,6 +201,11 @@ fun InboxScreen(
                     }
                 },
                 actions = {
+                    if (totalUnread > 0 && isDefaultSms) {
+                        IconButton(onClick = onMarkAllRead) {
+                            Icon(Icons.Default.DoneAll, contentDescription = "סמן הכל כנקרא")
+                        }
+                    }
                     IconButton(onClick = onVaultClick) {
                         Icon(Icons.Default.Lock, contentDescription = "כספת פרטית")
                     }
@@ -263,12 +275,13 @@ fun InboxScreen(
                     buttonText = "אשר הרשאות",
                     onClick = onRequestPermissions
                 )
-            } else if (!isDefaultSms) {
+            } else if (!isDefaultSms && !dismissDefaultSmsBanner) {
                 SetupBanner(
                     title = "הגדר את מִסְרוֹן כאפליקציית ה-SMS הראשית",
                     subtitle = "כדי לקבל הודעות, לזהות OTP ולחסום ספאם אוטומטית",
                     buttonText = "הפוך לברירת מחדל",
-                    onClick = onRequestDefaultSms
+                    onClick = onRequestDefaultSms,
+                    onDismiss = onDismissDefaultSmsBanner
                 )
             }
 
@@ -386,18 +399,46 @@ fun InboxScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(filteredThreads, key = { "thread_${it.threadId}" }) { thread ->
-                        ThreadRowCard(
-                            thread = thread,
-                            sims = sims,
-                            onClick = { onThreadClick(thread) },
-                            onCopyOtp = { thread.detectedOtp?.let(onCopyOtp) },
-                            onTogglePin = { onTogglePin(thread) },
-                            onToggleArchive = { onToggleArchive(thread) },
-                            onToggleVault = { onToggleVault(thread) },
-                            onToggleBlock = { onToggleBlock(thread) },
-                            onToggleSpam = { onToggleSpam(thread) },
-                            onDelete = { onDeleteThread(thread.threadId) }
+                        val dismissState = rememberSwipeToDismissBoxState(
+                            confirmValueChange = { value ->
+                                if (value == SwipeToDismissBoxValue.EndToStart || value == SwipeToDismissBoxValue.StartToEnd) {
+                                    onToggleArchive(thread)
+                                    true
+                                } else false
+                            }
                         )
+                        SwipeToDismissBox(
+                            state = dismissState,
+                            backgroundContent = {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f))
+                                        .padding(horizontal = 20.dp),
+                                    contentAlignment = Alignment.CenterEnd
+                                ) {
+                                    Icon(
+                                        Icons.Default.Archive,
+                                        contentDescription = "ארכיון",
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                        ) {
+                            ThreadRowCard(
+                                thread = thread,
+                                sims = sims,
+                                onClick = { onThreadClick(thread) },
+                                onCopyOtp = { thread.detectedOtp?.let(onCopyOtp) },
+                                onTogglePin = { onTogglePin(thread) },
+                                onToggleArchive = { onToggleArchive(thread) },
+                                onToggleVault = { onToggleVault(thread) },
+                                onToggleBlock = { onToggleBlock(thread) },
+                                onToggleSpam = { onToggleSpam(thread) },
+                                onDelete = { onDeleteThread(thread.threadId) }
+                            )
+                        }
                     }
                     item { Spacer(Modifier.height(72.dp)) }
                 }
@@ -411,7 +452,8 @@ private fun SetupBanner(
     title: String,
     subtitle: String,
     buttonText: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDismiss: (() -> Unit)? = null
 ) {
     Card(
         modifier = Modifier
@@ -432,9 +474,18 @@ private fun SetupBanner(
                 Spacer(Modifier.height(2.dp))
                 Text(subtitle, style = MaterialTheme.typography.bodySmall)
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Button(onClick = onClick, shape = RoundedCornerShape(14.dp)) {
                 Text(buttonText)
+            }
+            if (onDismiss != null) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "סגור",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }
