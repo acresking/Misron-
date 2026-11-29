@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Hexagon Hive + Chat Bubble icon -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M54,24 L78,38 L78,66 L54,80 L30,66 L30,38 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40,44 L68,44 C70.2,44 72,45.8 72,48 L72,60 C72,62.2 70.2,64 68,64 L48,64 L40,71 L40,64 C37.8,64 36,62.2 36,60 L36,48 C36,45.8 37.8,44 40,44 Z" />
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M43,52 L65,52 L65,55 L43,55 Z M43,57 L58,57 L58,60 L43,60 Z" />
+</vector>

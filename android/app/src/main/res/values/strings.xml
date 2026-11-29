@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Misron</string>
+    <string name="hive_channel_name">Background Sync</string>
+    <string name="messages_channel_name">Messages</string>
+    <string name="otp_channel_name">OTP &amp; Verification Codes</string>
+</resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">מִסְרוֹן</string>
+    <string name="hive_channel_name">סנכרון רקע</string>
+    <string name="messages_channel_name">הודעות</string>
+    <string name="otp_channel_name">קודי אימות (OTP)</string>
+</resources>

@@ -1,0 +1,325 @@
+package com.smshive.app.ui
+
+import android.Manifest
+import android.app.role.RoleManager
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.provider.Telephony
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricPrompt
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.ViewModelProvider
+import com.smshive.app.ui.screens.ChatScreen
+import com.smshive.app.ui.screens.HiveScreen
+import com.smshive.app.ui.screens.InboxScreen
+import com.smshive.app.ui.screens.SettingsScreen
+import com.smshive.app.ui.screens.VaultScreen
+import com.smshive.app.ui.theme.SmsHiveTheme
+
+private enum class Screen {
+    INBOX, CHAT, HIVE, VAULT, SETTINGS
+}
+
+class MainActivity : FragmentActivity() {
+
+    private lateinit var vm: MainViewModel
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        vm = ViewModelProvider(this)[MainViewModel::class.java]
+
+        setContent {
+            val settings by vm.settings.collectAsState()
+
+            SmsHiveTheme(themeMode = settings.themeMode) {
+                MisronRoot(
+                    vm = vm,
+                    onRequestBiometric = { onSuccess -> showBiometricPrompt(onSuccess) },
+                    onOpenAppSettings = { openAppPermissionsSettings() },
+                    shouldShowRationale = { perm ->
+                        ActivityCompat.shouldShowRequestPermissionRationale(this, perm)
+                    },
+                    requestDefaultSms = { launcher ->
+                        launchDefaultSmsDialog(launcher)
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::vm.isInitialized) {
+            vm.refreshPermissionsAndDefault()
+        }
+    }
+
+    private fun launchDefaultSmsDialog(
+        launcher: androidx.activity.result.ActivityResultLauncher<Intent>
+    ) {
+        val launched = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val rm = getSystemService(RoleManager::class.java)
+                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_SMS) && !rm.isRoleHeld(RoleManager.ROLE_SMS)) {
+                    launcher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_SMS))
+                    return@runCatching true
+                }
+            }
+            val intent = Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT)
+                .putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, packageName)
+            launcher.launch(intent)
+            true
+        }.getOrDefault(false)
+
+        if (!launched) {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+            }.onFailure {
+                Toast.makeText(this, "פתח הגדרות > אפליקציות ברירת מחדל > SMS", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun openAppPermissionsSettings() {
+        runCatching {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
+            }
+            startActivity(intent)
+        }
+    }
+
+    private fun showBiometricPrompt(onSuccess: () -> Unit) {
+        runCatching {
+            val executor = ContextCompat.getMainExecutor(this)
+            val prompt = BiometricPrompt(
+                this,
+                executor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        onSuccess()
+                    }
+                }
+            )
+            val info = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("פתיחת כספת פרטית")
+                .setSubtitle("אמת זהות כדי לצפות בהודעות מוסתרות")
+                .setNegativeButtonText("ביטול")
+                .build()
+            prompt.authenticate(info)
+        }
+    }
+}
+
+@Composable
+private fun MisronRoot(
+    vm: MainViewModel,
+    onRequestBiometric: (onSuccess: () -> Unit) -> Unit,
+    onOpenAppSettings: () -> Unit,
+    shouldShowRationale: (String) -> Boolean,
+    requestDefaultSms: (androidx.activity.result.ActivityResultLauncher<Intent>) -> Unit
+) {
+    val settings by vm.settings.collectAsState()
+    val threads by vm.threads.collectAsState()
+    val sims by vm.sims.collectAsState()
+    val hiveState by vm.hiveState.collectAsState()
+    val queuedCount by vm.queuedSyncCount.collectAsState()
+    val templates by vm.templates.collectAsState()
+    val scheduled by vm.scheduledMessages.collectAsState()
+    val spamRules by vm.spamRules.collectAsState()
+    val messages by vm.currentMessages.collectAsState()
+    val searchQuery by vm.searchQuery.collectAsState()
+    val activeFilter by vm.activeFilter.collectAsState()
+    val vaultUnlocked by vm.vaultUnlocked.collectAsState()
+    val isDefaultSms by vm.isDefaultSms.collectAsState()
+    val hasPermissions by vm.hasPermissions.collectAsState()
+    val hiveTestStatus by vm.hiveTestStatus.collectAsState()
+
+    var currentScreen by remember { mutableStateOf(Screen.INBOX) }
+    var activeThreadId by remember { mutableLongStateOf(-1L) }
+    var activeAddress by remember { mutableStateOf("") }
+    var activeTitle by remember { mutableStateOf("") }
+    var activeSubId by remember { mutableIntStateOf(-1) }
+    var askedOnce by remember { mutableStateOf(false) }
+
+    val requiredPerms = remember {
+        buildList {
+            add(Manifest.permission.READ_SMS)
+            add(Manifest.permission.SEND_SMS)
+            add(Manifest.permission.RECEIVE_SMS)
+            add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.READ_PHONE_STATE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                add(Manifest.permission.READ_PHONE_NUMBERS)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        vm.refreshPermissionsAndDefault()
+        val anySmsDenied = results[Manifest.permission.READ_SMS] == false ||
+            results[Manifest.permission.SEND_SMS] == false
+        if (anySmsDenied && askedOnce && !shouldShowRationale(Manifest.permission.READ_SMS)) {
+            onOpenAppSettings()
+        }
+        askedOnce = true
+    }
+
+    val defaultSmsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        vm.refreshPermissionsAndDefault()
+    }
+
+    // Automatically prompt for permissions on first launch if missing
+    LaunchedEffect(hasPermissions) {
+        if (!hasPermissions && !askedOnce) {
+            askedOnce = true
+            permLauncher.launch(requiredPerms)
+        }
+    }
+
+    when (currentScreen) {
+        Screen.INBOX -> InboxScreen(
+            threads = threads,
+            sims = sims,
+            searchQuery = searchQuery,
+            activeFilter = activeFilter,
+            isDefaultSms = isDefaultSms,
+            hasPermissions = hasPermissions,
+            onRequestPermissions = {
+                if (askedOnce && !shouldShowRationale(Manifest.permission.READ_SMS)) {
+                    onOpenAppSettings()
+                } else {
+                    permLauncher.launch(requiredPerms)
+                }
+            },
+            onRequestDefaultSms = { requestDefaultSms(defaultSmsLauncher) },
+            onSearchChange = vm::setSearchQuery,
+            onFilterChange = vm::setFilter,
+            onThreadClick = { t ->
+                activeThreadId = t.threadId
+                activeAddress = t.address
+                activeTitle = t.displayTitle
+                activeSubId = t.preferredSubId ?: t.subscriptionId
+                vm.openThread(t.threadId)
+                currentScreen = Screen.CHAT
+            },
+            onNewMessageClick = {
+                activeThreadId = -1L
+                activeAddress = ""
+                activeTitle = "הודעה חדשה"
+                activeSubId = -1
+                currentScreen = Screen.CHAT
+            },
+            onVaultClick = { currentScreen = Screen.VAULT },
+            onSettingsClick = { currentScreen = Screen.SETTINGS },
+            onCopyOtp = vm::copyOtp,
+            onTogglePin = vm::togglePin,
+            onToggleArchive = vm::toggleArchive,
+            onToggleVault = vm::toggleVault,
+            onToggleBlock = vm::toggleBlock,
+            onToggleSpam = vm::toggleSpam,
+            onDeleteThread = vm::deleteThread
+        )
+
+        Screen.CHAT -> ChatScreen(
+            title = activeTitle,
+            address = activeAddress,
+            messages = if (activeThreadId > 0) messages else emptyList(),
+            sims = sims,
+            initialSubId = activeSubId,
+            templates = templates,
+            onBack = { currentScreen = Screen.INBOX },
+            onSend = { addr, body, subId ->
+                vm.sendSms(addr, body, subId) { newThreadId ->
+                    if (activeThreadId <= 0 && newThreadId > 0) {
+                        activeThreadId = newThreadId
+                        activeAddress = addr
+                        activeTitle = addr
+                    }
+                }
+            },
+            onSchedule = vm::scheduleSms,
+            onCopyOtp = vm::copyOtp,
+            onUseTemplate = vm::useTemplate
+        )
+
+        Screen.HIVE -> HiveScreen(
+            settings = settings,
+            hiveState = hiveState,
+            queuedCount = queuedCount,
+            sims = sims,
+            testStatus = hiveTestStatus,
+            onBack = { currentScreen = Screen.SETTINGS },
+            onTestConnection = vm::testHiveConnection,
+            onSave = vm::saveHiveConfig,
+            onSyncHistoryNow = vm::syncHistoryNow
+        )
+
+        Screen.VAULT -> VaultScreen(
+            hasPinConfigured = settings.vaultPinHash.isNotBlank(),
+            isUnlocked = vaultUnlocked,
+            vaultedThreads = threads.filter { it.isVaulted },
+            onBack = { currentScreen = Screen.INBOX },
+            onSetPin = vm::setVaultPin,
+            onVerifyPin = vm::tryUnlockVault,
+            onRequestBiometric = {
+                onRequestBiometric { vm.unlockVaultBiometric() }
+            },
+            onLockVault = vm::lockVault,
+            onThreadClick = { t ->
+                activeThreadId = t.threadId
+                activeAddress = t.address
+                activeTitle = t.displayTitle
+                activeSubId = t.preferredSubId ?: t.subscriptionId
+                vm.openThread(t.threadId)
+                currentScreen = Screen.CHAT
+            },
+            onRemoveFromVault = vm::toggleVault
+        )
+
+        Screen.SETTINGS -> SettingsScreen(
+            settings = settings,
+            spamRules = spamRules,
+            templates = templates,
+            scheduledMessages = scheduled,
+            onBack = { currentScreen = Screen.INBOX },
+            onOpenHive = { currentScreen = Screen.HIVE },
+            onThemeChange = vm::setThemeMode,
+            onOtpChange = vm::setOtpSettings,
+            onSpamShieldChange = vm::setSpamShield,
+            onAddSpamRule = { pattern, isSender ->
+                vm.addSpamRule(pattern, isSender, isRegex = false, reason = "חסימה ידנית")
+            },
+            onDeleteSpamRule = vm::deleteSpamRule,
+            onAddTemplate = vm::addTemplate,
+            onDeleteTemplate = vm::deleteTemplate,
+            onDeleteScheduled = vm::deleteScheduled
+        )
+    }
+}

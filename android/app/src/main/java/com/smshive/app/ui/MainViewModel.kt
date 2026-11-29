@@ -1,0 +1,376 @@
+package com.smshive.app.ui
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.smshive.app.SmsHiveApp
+import com.smshive.app.data.db.MessageTemplateEntity
+import com.smshive.app.data.db.ScheduledMessageEntity
+import com.smshive.app.data.db.SpamRuleEntity
+import com.smshive.app.data.db.ThreadMetaEntity
+import com.smshive.app.data.model.ChatMessage
+import com.smshive.app.data.model.SimInfo
+import com.smshive.app.data.model.ThreadSummary
+import com.smshive.app.data.prefs.AppSettings
+import com.smshive.app.data.prefs.ThemeMode
+import com.smshive.app.hive.HiveSyncService
+import com.smshive.app.hive.HiveUiState
+import com.smshive.app.security.HiveCrypto
+import com.smshive.app.smart.ScheduledSmsWorker
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class InboxFilter {
+    ALL, UNREAD, OTP, ARCHIVED, SPAM
+}
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as SmsHiveApp
+    private val db = app.db
+    private val prefs = app.prefs
+    private val smsRepo = app.smsRepository
+    private val simRepo = app.simRepository
+    private val hiveManager = app.hiveSyncManager
+
+    val settings: StateFlow<AppSettings> = prefs.settings.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        AppSettings()
+    )
+
+    val hiveState: StateFlow<HiveUiState> = hiveManager.state
+
+    val queuedSyncCount: StateFlow<Int> = db.syncQueueDao().observePendingCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val templates: StateFlow<List<MessageTemplateEntity>> = db.messageTemplateDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val scheduledMessages: StateFlow<List<ScheduledMessageEntity>> = db.scheduledMessageDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val spamRules: StateFlow<List<SpamRuleEntity>> = db.spamRuleDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _threads = MutableStateFlow<List<ThreadSummary>>(emptyList())
+    val threads: StateFlow<List<ThreadSummary>> = _threads.asStateFlow()
+
+    private val _sims = MutableStateFlow<List<SimInfo>>(emptyList())
+    val sims: StateFlow<List<SimInfo>> = _sims.asStateFlow()
+
+    private val _currentMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val currentMessages: StateFlow<List<ChatMessage>> = _currentMessages.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _activeFilter = MutableStateFlow(InboxFilter.ALL)
+    val activeFilter: StateFlow<InboxFilter> = _activeFilter.asStateFlow()
+
+    private val _vaultUnlocked = MutableStateFlow(false)
+    val vaultUnlocked: StateFlow<Boolean> = _vaultUnlocked.asStateFlow()
+
+    private val _isDefaultSms = MutableStateFlow(smsRepo.isDefaultSmsApp())
+    val isDefaultSms: StateFlow<Boolean> = _isDefaultSms.asStateFlow()
+
+    private val _hasPermissions = MutableStateFlow(smsRepo.hasSmsPermissions())
+    val hasPermissions: StateFlow<Boolean> = _hasPermissions.asStateFlow()
+
+    private val _hiveTestStatus = MutableStateFlow<String?>(null)
+    val hiveTestStatus: StateFlow<String?> = _hiveTestStatus.asStateFlow()
+
+    init {
+        refreshAll()
+    }
+
+    fun refreshPermissionsAndDefault() {
+        _hasPermissions.value = smsRepo.hasSmsPermissions()
+        _isDefaultSms.value = smsRepo.isDefaultSmsApp()
+        if (_hasPermissions.value) {
+            refreshAll()
+        }
+    }
+
+    fun refreshAll() {
+        viewModelScope.launch {
+            _sims.value = simRepo.getActiveSims()
+            val cfg = prefs.settings.first()
+            _threads.value = smsRepo.loadThreads(
+                detectOtp = cfg.otpAutoDetect,
+                spamShieldEnabled = cfg.spamShieldEnabled
+            )
+        }
+    }
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun setFilter(filter: InboxFilter) {
+        _activeFilter.value = filter
+    }
+
+    fun openThread(threadId: Long) {
+        viewModelScope.launch {
+            val cfg = prefs.settings.first()
+            smsRepo.markThreadRead(threadId)
+            _currentMessages.value = smsRepo.loadMessages(
+                threadId = threadId,
+                detectOtp = cfg.otpAutoDetect,
+                spamShieldEnabled = cfg.spamShieldEnabled
+            )
+            refreshAll()
+        }
+    }
+
+    fun sendSms(address: String, body: String, subscriptionId: Int, onSent: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = smsRepo.sendSms(address, body, subscriptionId)
+            res.onSuccess { threadId ->
+                hiveManager.publishSmsEvent(
+                    eventType = "sms.outgoing",
+                    address = address,
+                    body = body,
+                    timestamp = System.currentTimeMillis(),
+                    subscriptionId = subscriptionId
+                )
+                if (threadId > 0) {
+                    openThread(threadId)
+                }
+                refreshAll()
+                onSent(threadId)
+            }.onFailure { err ->
+                Toast.makeText(app, "שגיאה בשליחה: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun scheduleSms(address: String, body: String, delayMinutes: Long, subscriptionId: Int) {
+        viewModelScope.launch {
+            val triggerAt = System.currentTimeMillis() + delayMinutes * 60_000L
+            val id = db.scheduledMessageDao().insert(
+                ScheduledMessageEntity(
+                    address = address,
+                    body = body,
+                    scheduledAt = triggerAt,
+                    subscriptionId = subscriptionId
+                )
+            )
+            ScheduledSmsWorker.scheduleAt(app, id, triggerAt)
+            Toast.makeText(app, "ההודעה תוזמנה ל-$delayMinutes דקות מהיום", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun deleteScheduled(item: ScheduledMessageEntity) {
+        viewModelScope.launch {
+            db.scheduledMessageDao().delete(item)
+        }
+    }
+
+    fun copyOtp(otp: String) {
+        val cb = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cb.setPrimaryClip(ClipData.newPlainText("OTP", otp))
+        Toast.makeText(app, "קוד $otp הועתק", Toast.LENGTH_SHORT).show()
+    }
+
+    private suspend fun ensureMeta(threadId: Long, address: String): ThreadMetaEntity {
+        return db.threadMetaDao().getById(threadId) ?: ThreadMetaEntity(
+            threadId = threadId,
+            address = address
+        ).also { db.threadMetaDao().upsert(it) }
+    }
+
+    fun togglePin(thread: ThreadSummary) {
+        viewModelScope.launch {
+            ensureMeta(thread.threadId, thread.address)
+            db.threadMetaDao().setPinned(thread.threadId, !thread.isPinned)
+            refreshAll()
+        }
+    }
+
+    fun toggleArchive(thread: ThreadSummary) {
+        viewModelScope.launch {
+            ensureMeta(thread.threadId, thread.address)
+            db.threadMetaDao().setArchived(thread.threadId, !thread.isArchived)
+            refreshAll()
+        }
+    }
+
+    fun toggleVault(thread: ThreadSummary) {
+        viewModelScope.launch {
+            ensureMeta(thread.threadId, thread.address)
+            db.threadMetaDao().setVaulted(thread.threadId, !thread.isVaulted)
+            refreshAll()
+        }
+    }
+
+    fun toggleBlock(thread: ThreadSummary) {
+        viewModelScope.launch {
+            ensureMeta(thread.threadId, thread.address)
+            db.threadMetaDao().setBlocked(thread.threadId, !thread.isBlocked)
+            refreshAll()
+        }
+    }
+
+    fun toggleSpam(thread: ThreadSummary) {
+        viewModelScope.launch {
+            ensureMeta(thread.threadId, thread.address)
+            db.threadMetaDao().setSpam(thread.threadId, !thread.isSpam)
+            refreshAll()
+        }
+    }
+
+    fun setPreferredSim(thread: ThreadSummary, subId: Int?) {
+        viewModelScope.launch {
+            ensureMeta(thread.threadId, thread.address)
+            db.threadMetaDao().setPreferredSubId(thread.threadId, subId)
+            refreshAll()
+        }
+    }
+
+    fun deleteThread(threadId: Long) {
+        viewModelScope.launch {
+            smsRepo.deleteThread(threadId)
+            refreshAll()
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { prefs.setThemeMode(mode) }
+    }
+
+    fun setOtpSettings(autoDetect: Boolean, autoCopy: Boolean) {
+        viewModelScope.launch { prefs.setOtpSettings(autoDetect, autoCopy) }
+    }
+
+    fun setSpamShield(enabled: Boolean) {
+        viewModelScope.launch { prefs.setSpamShield(enabled) }
+    }
+
+    fun addSpamRule(pattern: String, isSenderRule: Boolean, isRegex: Boolean, reason: String) {
+        viewModelScope.launch {
+            db.spamRuleDao().insert(
+                SpamRuleEntity(
+                    pattern = pattern.trim(),
+                    isSenderRule = isSenderRule,
+                    isRegex = isRegex,
+                    reason = reason.ifBlank { "חסימה מותאמת אישית" }
+                )
+            )
+            refreshAll()
+        }
+    }
+
+    fun deleteSpamRule(rule: SpamRuleEntity) {
+        viewModelScope.launch {
+            db.spamRuleDao().delete(rule)
+            refreshAll()
+        }
+    }
+
+    fun addTemplate(title: String, body: String) {
+        viewModelScope.launch {
+            db.messageTemplateDao().insert(
+                MessageTemplateEntity(title = title.trim(), body = body.trim())
+            )
+        }
+    }
+
+    fun deleteTemplate(template: MessageTemplateEntity) {
+        viewModelScope.launch {
+            db.messageTemplateDao().delete(template)
+        }
+    }
+
+    fun useTemplate(template: MessageTemplateEntity) {
+        viewModelScope.launch {
+            db.messageTemplateDao().incrementUsage(template.id)
+        }
+    }
+
+    fun setVaultPin(pin: String) {
+        viewModelScope.launch {
+            prefs.setVaultPinHash(HiveCrypto.hashPin(pin))
+            _vaultUnlocked.value = true
+        }
+    }
+
+    fun tryUnlockVault(pin: String): Boolean {
+        val hash = settings.value.vaultPinHash
+        val ok = HiveCrypto.verifyPin(pin, hash)
+        if (ok) _vaultUnlocked.value = true
+        return ok
+    }
+
+    fun unlockVaultBiometric() {
+        _vaultUnlocked.value = true
+    }
+
+    fun lockVault() {
+        _vaultUnlocked.value = false
+    }
+
+    fun saveHiveConfig(
+        enabled: Boolean,
+        serverUrl: String,
+        deviceName: String,
+        apiKey: String,
+        e2eEnabled: Boolean,
+        e2ePassphrase: String,
+        autoForwardIncoming: Boolean,
+        allowRemoteSend: Boolean
+    ) {
+        viewModelScope.launch {
+            prefs.ensureDeviceId()
+            prefs.updateHiveConfig(
+                enabled = enabled,
+                serverUrl = serverUrl,
+                deviceName = deviceName,
+                apiKey = apiKey,
+                e2eEnabled = e2eEnabled,
+                e2ePassphrase = e2ePassphrase,
+                autoForwardIncoming = autoForwardIncoming,
+                allowRemoteSend = allowRemoteSend
+            )
+            if (enabled && serverUrl.isNotBlank()) {
+                HiveSyncService.start(app)
+                hiveManager.connectIfEnabled()
+            } else {
+                HiveSyncService.stop(app)
+                hiveManager.disconnect()
+            }
+            Toast.makeText(app, "הגדרות השרת נשמרו", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun testHiveConnection(serverUrl: String, apiKey: String) {
+        viewModelScope.launch {
+            _hiveTestStatus.value = "בודק חיבור..."
+            val res = hiveManager.testConnection(serverUrl, apiKey)
+            _hiveTestStatus.value = res.fold(
+                onSuccess = { "מחובר בהצלחה ($it)" },
+                onFailure = { "שגיאה: ${it.message}" }
+            )
+        }
+    }
+
+    fun syncHistoryNow() {
+        viewModelScope.launch {
+            val res = hiveManager.syncRecentHistory(50)
+            res.onSuccess { count ->
+                Toast.makeText(app, "סונכרנו $count שיחות לשרת", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(app, "סנכרון נכשל: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+}
