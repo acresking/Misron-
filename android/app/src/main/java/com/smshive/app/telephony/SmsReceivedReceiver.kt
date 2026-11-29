@@ -49,6 +49,7 @@ class SmsReceivedReceiver : BroadcastReceiver() {
                     val contactName = app.smsRepository.resolveContactName(address)
 
                     val otp = if (settings.otpAutoDetect) OtpDetector.extractOtp(body) else null
+                    if (otp != null) com.smshive.app.smart.OtpCache.update(otp, address)
                     val spamVerdict = if (settings.spamShieldEnabled && meta?.isNotSpam != true) {
                         SpamDetector.evaluate(address, body, spamRules, isKnownContact = !contactName.isNullOrBlank())
                     } else null

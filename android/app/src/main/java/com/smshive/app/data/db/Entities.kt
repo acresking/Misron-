@@ -18,6 +18,9 @@ data class ThreadMetaEntity(
     val trashedAt: Long = 0L,
     val lastReadAt: Long = 0L,
     val preferredSubId: Int? = null,
+    val isGroup: Boolean = false,
+    val groupTitle: String = "",
+    val groupMembers: String = "",
     val updatedAt: Long = System.currentTimeMillis()
 )
 

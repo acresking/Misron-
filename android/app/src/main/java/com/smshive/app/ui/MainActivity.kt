@@ -14,7 +14,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -30,12 +34,13 @@ import androidx.lifecycle.ViewModelProvider
 import com.smshive.app.ui.screens.ChatScreen
 import com.smshive.app.ui.screens.HiveScreen
 import com.smshive.app.ui.screens.InboxScreen
+import com.smshive.app.ui.screens.ProtocolsScreen
 import com.smshive.app.ui.screens.SettingsScreen
 import com.smshive.app.ui.screens.VaultScreen
 import com.smshive.app.ui.theme.SmsHiveTheme
 
 private enum class Screen {
-    INBOX, CHAT, HIVE, VAULT, SETTINGS
+    INBOX, CHAT, HIVE, VAULT, SETTINGS, PROTOCOLS
 }
 
 class MainActivity : FragmentActivity() {
@@ -163,6 +168,7 @@ private fun MisronRoot(
     var activeTitle by remember { mutableStateOf("") }
     var activeSubId by remember { mutableIntStateOf(-1) }
     var askedOnce by remember { mutableStateOf(false) }
+    var showNewGroupDialog by remember { mutableStateOf(false) }
 
     val requiredPerms = remember {
         buildList {
@@ -254,6 +260,7 @@ private fun MisronRoot(
                 activeSubId = -1
                 currentScreen = Screen.CHAT
             },
+            onNewGroupClick = { showNewGroupDialog = true },
             onVaultClick = { currentScreen = Screen.VAULT },
             onSettingsClick = { currentScreen = Screen.SETTINGS },
             onCopyOtp = vm::copyOtp,
@@ -357,6 +364,7 @@ private fun MisronRoot(
             scheduledMessages = scheduled,
             onBack = { currentScreen = Screen.INBOX },
             onOpenHive = { currentScreen = Screen.HIVE },
+            onOpenProtocols = { currentScreen = Screen.PROTOCOLS },
             onThemeChange = vm::setThemeMode,
             onRcsChange = vm::setRcsEnabled,
             onOtpChange = vm::setOtpSettings,
@@ -369,5 +377,101 @@ private fun MisronRoot(
             onDeleteTemplate = vm::deleteTemplate,
             onDeleteScheduled = vm::deleteScheduled
         )
+
+        Screen.PROTOCOLS -> ProtocolsScreen(
+            onBack = { currentScreen = Screen.SETTINGS },
+            onOpenHive = { currentScreen = Screen.HIVE }
+        )
     }
+
+    if (showNewGroupDialog) {
+        NewGroupDialog(
+            contacts = contacts,
+            onDismiss = { showNewGroupDialog = false },
+            onCreateGroup = { members, groupName, firstMsg ->
+                showNewGroupDialog = false
+                vm.sendGroupSms(members, groupName, firstMsg, -1) { gid, title ->
+                    activeThreadId = gid
+                    activeAddress = members.joinToString(",")
+                    activeTitle = title
+                    currentScreen = Screen.CHAT
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun NewGroupDialog(
+    contacts: List<com.smshive.app.data.model.DeviceContact>,
+    onDismiss: () -> Unit,
+    onCreateGroup: (members: List<String>, groupName: String, firstMsg: String) -> Unit
+) {
+    var groupName by remember { mutableStateOf("") }
+    var firstMsg by remember { mutableStateOf("") }
+    var selectedNumbers by remember { mutableStateOf(setOf<String>()) }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { androidx.compose.material3.Text("יצירת קבוצה חדשה") },
+        text = {
+            androidx.compose.foundation.layout.Column(
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+            ) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = groupName,
+                    onValueChange = { groupName = it },
+                    label = { androidx.compose.material3.Text("שם הקבוצה") },
+                    singleLine = true
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = firstMsg,
+                    onValueChange = { firstMsg = it },
+                    label = { androidx.compose.material3.Text("הודעה ראשונה לקבוצה") }
+                )
+                androidx.compose.material3.Text("בחר משתתפים (${selectedNumbers.size}):")
+                androidx.compose.foundation.lazy.LazyColumn(
+                    modifier = androidx.compose.ui.Modifier.heightIn(max = 200.dp)
+                ) {
+                    items(contacts.take(40).size) { idx ->
+                        val c = contacts[idx]
+                        val checked = c.phoneNumber in selectedNumbers
+                        androidx.compose.material3.Surface(
+                            onClick = {
+                                selectedNumbers = if (checked) selectedNumbers - c.phoneNumber
+                                else selectedNumbers + c.phoneNumber
+                            }
+                        ) {
+                            androidx.compose.foundation.layout.Row(
+                                modifier = androidx.compose.ui.Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                            ) {
+                                androidx.compose.material3.Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = null
+                                )
+                                androidx.compose.material3.Text("${c.name} (${c.phoneNumber})")
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.Button(
+                onClick = {
+                    if (selectedNumbers.isNotEmpty() && firstMsg.isNotBlank()) {
+                        onCreateGroup(selectedNumbers.toList(), groupName, firstMsg)
+                    }
+                }
+            ) { androidx.compose.material3.Text("צור ושלח") }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                androidx.compose.material3.Text("ביטול")
+            }
+        }
+    )
 }

@@ -44,6 +44,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                     val meta = app.db.threadMetaDao().getById(threadId)
 
                     val otp = if (settings.otpAutoDetect) OtpDetector.extractOtp(body) else null
+                    if (otp != null) com.smshive.app.smart.OtpCache.update(otp, address)
                     val spamVerdict = if (settings.spamShieldEnabled) {
                         SpamDetector.evaluate(address, body, spamRules)
                     } else null

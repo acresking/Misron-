@@ -1,22 +1,34 @@
 package com.smshive.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.view.autofill.AutofillManager
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -36,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.smshive.app.data.db.MessageTemplateEntity
@@ -43,6 +56,7 @@ import com.smshive.app.data.db.ScheduledMessageEntity
 import com.smshive.app.data.db.SpamRuleEntity
 import com.smshive.app.data.prefs.AppSettings
 import com.smshive.app.data.prefs.ThemeMode
+import com.smshive.app.notifications.NotificationHelper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -56,6 +70,7 @@ fun SettingsScreen(
     scheduledMessages: List<ScheduledMessageEntity>,
     onBack: () -> Unit,
     onOpenHive: () -> Unit,
+    onOpenProtocols: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
     onRcsChange: (Boolean) -> Unit,
     onOtpChange: (autoDetect: Boolean, autoCopy: Boolean) -> Unit,
@@ -66,8 +81,17 @@ fun SettingsScreen(
     onDeleteTemplate: (MessageTemplateEntity) -> Unit,
     onDeleteScheduled: (ScheduledMessageEntity) -> Unit
 ) {
+    val context = LocalContext.current
     var showAddSpamDialog by remember { mutableStateOf(false) }
     var showAddTemplateDialog by remember { mutableStateOf(false) }
+
+    val hasAutofillEnabled = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                context.getSystemService(AutofillManager::class.java)?.hasEnabledAutofillServices() == true
+            }.getOrDefault(false)
+        } else false
+    }
 
     Scaffold(
         topBar = {
@@ -77,7 +101,7 @@ fun SettingsScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "חזרה")
                     }
                 },
-                title = { Text("הגדרות ופיצ'רים חכמים", fontWeight = FontWeight.Bold) }
+                title = { Text("הגדרות מִסְרוֹן", fontWeight = FontWeight.Bold) }
             )
         }
     ) { padding ->
@@ -87,83 +111,166 @@ fun SettingsScreen(
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OutlinedButton(
-                onClick = onOpenHive,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp)
+            // Theme Card
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text("הגדרות שרת, כוורת וסנכרון רב-מכשירי")
-            }
-
-            // Theme selector
-            Text("ערכת עיצוב", fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    ThemeMode.AMOLED to "AMOLED",
-                    ThemeMode.DARK to "כהה",
-                    ThemeMode.LIGHT to "בהיר",
-                    ThemeMode.SYSTEM to "Material You"
-                ).forEach { (mode, label) ->
-                    FilterChip(
-                        selected = settings.themeMode == mode,
-                        onClick = { onThemeChange(mode) },
-                        label = { Text(label) }
-                    )
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("ערכת עיצוב", fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            ThemeMode.SYSTEM to "Google Material You",
+                            ThemeMode.AMOLED to "AMOLED שחור",
+                            ThemeMode.DARK to "כהה",
+                            ThemeMode.LIGHT to "בהיר"
+                        ).forEach { (mode, label) ->
+                            FilterChip(
+                                selected = settings.themeMode == mode,
+                                onClick = { onThemeChange(mode) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
                 }
             }
 
-            // RCS Rich Chat
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Integrations & Protocols Card
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("מצב RCS / צ'אט עשיר", fontWeight = FontWeight.Bold)
-                    Text(
-                        "תומך בשיתוף מדיה, הקלטות, סטיקרים ונפח הודעה מורחב עם גיבוי אוטומטי ל-SMS",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("פרוטוקולים, רכב ומילוי אוטומטי", fontWeight = FontWeight.Bold)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("מצב RCS / צ'אט עשיר", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "מדיה, הקלטות, סטיקרים ונפח מורחב עם גיבוי SMS",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = settings.rcsEnabled, onCheckedChange = onRcsChange)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                runCatching {
+                                    val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                                        data = Uri.parse("package:${context.packageName}")
+                                    }
+                                    context.startActivity(intent)
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (hasAutofillEnabled) "מילוי OTP אוטומטי פעיל ✓" else "הפעל מילוי OTP לאתרים ואפליקציות")
+                    }
+
+                    Button(
+                        onClick = onOpenProtocols,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Hub, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("חייגן USSD, EMS, Matrix וגשרים")
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenHive,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("מתקדם: שרת סנכרון וכוורת (Hive)")
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.DirectionsCar, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Android Auto: פעיל (MessagingStyle + מענה קולי)",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
-                Switch(checked = settings.rcsEnabled, onCheckedChange = onRcsChange)
             }
 
-            // OTP Settings
-            Text("זיהוי קודי אימות (OTP)", fontWeight = FontWeight.Bold)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Notifications & OTP Card
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text("זיהוי והדגשת קודי OTP בהודעות", modifier = Modifier.weight(1f))
-                Switch(
-                    checked = settings.otpAutoDetect,
-                    onCheckedChange = { onOtpChange(it, settings.otpAutoCopy) }
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("העתקה אוטומטית ללוח בקבלת OTP", modifier = Modifier.weight(1f))
-                Switch(
-                    checked = settings.otpAutoCopy,
-                    onCheckedChange = { onOtpChange(settings.otpAutoDetect, it) }
-                )
-            }
-
-            // Spam Shield
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("הגנת ספאם ופישינג חכמה", fontWeight = FontWeight.Bold)
-                Switch(checked = settings.spamShieldEnabled, onCheckedChange = onSpamShieldChange)
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("התראות, OTP וספאם", fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("זיהוי והדגשת קודי OTP", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = settings.otpAutoDetect,
+                            onCheckedChange = { onOtpChange(it, settings.otpAutoCopy) }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("העתקה אוטומטית ללוח בקבלת OTP", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = settings.otpAutoCopy,
+                            onCheckedChange = { onOtpChange(settings.otpAutoDetect, it) }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("הגנת ספאם ופישינג חכמה", modifier = Modifier.weight(1f))
+                        Switch(checked = settings.spamShieldEnabled, onCheckedChange = onSpamShieldChange)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            NotificationHelper.showIncomingMessage(
+                                context = context,
+                                threadId = 99999L,
+                                senderTitle = "בדיקת התראה מִסְרוֹן",
+                                body = "קוד האימות שלך הוא 482910",
+                                otpCode = "482910",
+                                isVaulted = false
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.NotificationsActive, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("שלח התראת בדיקה")
+                    }
+                }
             }
 
             // Custom Spam Rules
@@ -172,7 +279,7 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("חוקי חסימה מותאמים (${spamRules.size})", fontWeight = FontWeight.SemiBold)
+                Text("חוקי חסימה מותאמים (${spamRules.size})", fontWeight = FontWeight.Bold)
                 IconButton(onClick = { showAddSpamDialog = true }) {
                     Icon(Icons.Default.Add, contentDescription = "הוסף חוק חסימה")
                 }

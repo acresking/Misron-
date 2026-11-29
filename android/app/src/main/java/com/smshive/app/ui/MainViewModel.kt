@@ -280,6 +280,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun sendGroupSms(
+        addresses: List<String>,
+        groupTitle: String,
+        body: String,
+        subscriptionId: Int,
+        onSent: (Long, String) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            val res = smsRepo.sendGroupSms(addresses, groupTitle, body, subscriptionId)
+            res.onSuccess { gid ->
+                openThread(gid, addresses.joinToString(","))
+                refreshAll()
+                onSent(gid, groupTitle.ifBlank { "קבוצה (${addresses.size})" })
+            }.onFailure { err ->
+                Toast.makeText(app, "שגיאה ביצירת קבוצה: ${err.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     fun sendRichAttachment(
         address: String,
         body: String,

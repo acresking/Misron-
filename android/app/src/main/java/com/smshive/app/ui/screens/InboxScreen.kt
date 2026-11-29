@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
@@ -147,6 +148,7 @@ fun InboxScreen(
     onFilterChange: (InboxFilter) -> Unit,
     onThreadClick: (ThreadSummary) -> Unit,
     onNewMessageClick: () -> Unit,
+    onNewGroupClick: () -> Unit,
     onVaultClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onCopyOtp: (String) -> Unit,
@@ -301,6 +303,13 @@ fun InboxScreen(
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
+                                }
+                                IconButton(onClick = onNewGroupClick) {
+                                    Icon(
+                                        Icons.Default.GroupAdd,
+                                        contentDescription = "קבוצה חדשה",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                                 IconButton(onClick = onVaultClick) {
                                     Icon(

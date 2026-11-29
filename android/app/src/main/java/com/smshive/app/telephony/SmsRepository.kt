@@ -125,19 +125,13 @@ class SmsRepository(
             Telephony.Sms.SUBSCRIPTION_ID
         )
 
-        val sortOrder = if (maxRowsToScan < Int.MAX_VALUE) {
-            "${Telephony.Sms.DATE} DESC LIMIT $maxRowsToScan"
-        } else {
-            "${Telephony.Sms.DATE} DESC"
-        }
-
         val cursor = runCatching {
             context.contentResolver.query(
                 Telephony.Sms.CONTENT_URI,
                 projection,
                 null,
                 null,
-                sortOrder
+                "${Telephony.Sms.DATE} DESC"
             )
         }.getOrNull()
 
@@ -152,7 +146,10 @@ class SmsRepository(
 
             if (idxThread < 0 || idxDate < 0) return@use
 
+            var scanned = 0
             while (c.moveToNext()) {
+                if (scanned >= maxRowsToScan) break
+                scanned++
                 val rawThreadId = runCatching { c.getLong(idxThread) }.getOrDefault(0L)
                 val address = if (idxAddr >= 0) c.getString(idxAddr).orEmpty() else ""
                 val threadId = if (rawThreadId != 0L) rawThreadId else fallbackThreadId(address)
@@ -205,7 +202,81 @@ class SmsRepository(
             }
         }
 
-        // Merge locally-saved sent/attachment messages
+        // Merge MMS threads so MMS-only or latest-MMS incoming threads appear
+        val mmsCursor = runCatching {
+            context.contentResolver.query(
+                Telephony.Mms.CONTENT_URI,
+                arrayOf(
+                    Telephony.Mms._ID,
+                    Telephony.Mms.THREAD_ID,
+                    Telephony.Mms.DATE,
+                    Telephony.Mms.MESSAGE_BOX,
+                    Telephony.Mms.READ,
+                    Telephony.Mms.SUBSCRIPTION_ID
+                ),
+                null,
+                null,
+                "${Telephony.Mms.DATE} DESC"
+            )
+        }.getOrNull()
+
+        mmsCursor?.use { mc ->
+            val idxId = mc.getColumnIndex(Telephony.Mms._ID)
+            val idxThread = mc.getColumnIndex(Telephony.Mms.THREAD_ID)
+            val idxDate = mc.getColumnIndex(Telephony.Mms.DATE)
+            val idxBox = mc.getColumnIndex(Telephony.Mms.MESSAGE_BOX)
+            val idxRead = mc.getColumnIndex(Telephony.Mms.READ)
+            val idxSub = mc.getColumnIndex(Telephony.Mms.SUBSCRIPTION_ID)
+            var mmsScanned = 0
+            if (idxId >= 0 && idxThread >= 0 && idxDate >= 0) {
+                while (mc.moveToNext()) {
+                    if (mmsScanned >= maxRowsToScan) break
+                    mmsScanned++
+                    val mmsId = mc.getLong(idxId)
+                    val tid = mc.getLong(idxThread)
+                    if (tid <= 0L) continue
+                    val rawDate = mc.getLong(idxDate)
+                    val dateMs = if (rawDate < 1_000_000_000_000L) rawDate * 1000L else rawDate
+                    val box = if (idxBox >= 0) mc.getInt(idxBox) else Telephony.Mms.MESSAGE_BOX_INBOX
+                    val read = if (idxRead >= 0) mc.getInt(idxRead) == 1 else true
+                    val subId = if (idxSub >= 0) mc.getInt(idxSub) else -1
+                    val meta = metaMap[tid]
+
+                    if (!read && box == Telephony.Mms.MESSAGE_BOX_INBOX && dateMs > (meta?.lastReadAt ?: 0L)) {
+                        unreadCounts[tid] = (unreadCounts[tid] ?: 0) + 1
+                    }
+
+                    val existing = threads[tid]
+                    if (existing == null || dateMs > existing.timestamp) {
+                        val addr = readMmsAddress(mmsId).ifBlank { existing?.address ?: "MMS" }
+                        val (mmsText, mediaUri, _) = readMmsParts(mmsId)
+                        val snippet = mmsText.ifBlank { if (mediaUri != null) "📎 הודעת מולטימדיה" else "הודעת MMS" }
+                        val contactName = contactsMap[normalizePhoneKey(addr)]?.first ?: existing?.contactName
+                        threads[tid] = ThreadSummary(
+                            threadId = tid,
+                            address = addr,
+                            contactName = if (meta?.isGroup == true && meta.groupTitle.isNotBlank()) meta.groupTitle else contactName,
+                            snippet = snippet,
+                            timestamp = dateMs,
+                            unreadCount = existing?.unreadCount ?: 0,
+                            subscriptionId = subId,
+                            isPinned = meta?.isPinned ?: false,
+                            isArchived = meta?.isArchived ?: false,
+                            isMuted = meta?.isMuted ?: false,
+                            isVaulted = meta?.isVaulted ?: false,
+                            isBlocked = meta?.isBlocked ?: false,
+                            isSpam = meta?.isSpam ?: false,
+                            isTrashed = meta?.isTrashed ?: false,
+                            preferredSubId = meta?.preferredSubId,
+                            detectedOtp = existing?.detectedOtp,
+                            isMms = true
+                        )
+                    }
+                }
+            }
+        }
+
+        // Merge locally-saved sent/attachment/group messages
         val localMsgs = runCatching { db.localMessageDao().getAll() }.getOrDefault(emptyList())
         for (lm in localMsgs) {
             val tid = if (lm.threadId != 0L) lm.threadId else getOrCreateThreadId(lm.address)
@@ -213,7 +284,11 @@ class SmsRepository(
             val existing = threads[tid]
             if (existing == null || lm.timestamp > existing.timestamp) {
                 val meta = metaMap[tid]
-                val contactName = contactsMap[normalizePhoneKey(lm.address)]?.first
+                val contactName = if (meta?.isGroup == true && meta.groupTitle.isNotBlank()) {
+                    meta.groupTitle
+                } else {
+                    contactsMap[normalizePhoneKey(lm.address)]?.first
+                }
                 threads[tid] = ThreadSummary(
                     threadId = tid,
                     address = lm.address,
@@ -402,6 +477,24 @@ class SmsRepository(
         }
 
         messages.sortedBy { it.timestamp }
+    }
+
+    private fun readMmsAddress(mmsId: Long): String {
+        return runCatching {
+            val uri = Uri.parse("content://mms/$mmsId/addr")
+            context.contentResolver.query(uri, arrayOf("address", "type"), null, null, null)?.use { c ->
+                val idxAddr = c.getColumnIndex("address")
+                val idxType = c.getColumnIndex("type")
+                while (c.moveToNext()) {
+                    val addr = if (idxAddr >= 0) c.getString(idxAddr).orEmpty() else ""
+                    val type = if (idxType >= 0) c.getInt(idxType) else 0
+                    if (addr.isNotBlank() && addr != "insert-address-token" && type != 137) {
+                        return@runCatching addr
+                    }
+                }
+                ""
+            } ?: ""
+        }.getOrDefault("")
     }
 
     private fun readMmsParts(mmsId: Long): Triple<String, String?, String?> {
@@ -625,6 +718,46 @@ class SmsRepository(
             }
 
             threadId
+        }
+    }
+
+    suspend fun sendGroupSms(
+        addresses: List<String>,
+        groupTitle: String,
+        body: String,
+        subscriptionId: Int = SubscriptionManager.getDefaultSmsSubscriptionId()
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(addresses.isNotEmpty()) { "יש לבחור לפחות נמען אחד" }
+            val membersStr = addresses.joinToString(",")
+            val groupThreadId = -abs(membersStr.hashCode()).toLong() - 50000L
+            val now = System.currentTimeMillis()
+            val title = groupTitle.ifBlank { "קבוצה (${addresses.size})" }
+
+            db.threadMetaDao().upsert(
+                ThreadMetaEntity(
+                    threadId = groupThreadId,
+                    address = membersStr,
+                    isGroup = true,
+                    groupTitle = title,
+                    groupMembers = membersStr,
+                    lastReadAt = now
+                )
+            )
+            db.localMessageDao().insert(
+                LocalMessageEntity(
+                    threadId = groupThreadId,
+                    address = membersStr,
+                    body = body,
+                    timestamp = now,
+                    subscriptionId = subscriptionId
+                )
+            )
+
+            addresses.forEach { addr ->
+                runCatching { sendSms(addr, body, subscriptionId) }
+            }
+            groupThreadId
         }
     }
 

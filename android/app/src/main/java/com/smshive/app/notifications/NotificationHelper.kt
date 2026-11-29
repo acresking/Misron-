@@ -10,6 +10,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.smshive.app.R
 import com.smshive.app.ui.MainActivity
@@ -70,15 +72,51 @@ object NotificationHelper {
         val displayTitle = if (isVaulted) "הודעה פרטית חדשה" else senderTitle
         val displayBody = if (isVaulted) "הודעה מוסתרת בכספת הנעולה" else body
         val channelId = if (otpCode != null && !isVaulted) CHANNEL_OTP else CHANNEL_MESSAGES
+        val notifId = if (threadId != 0L) threadId.toInt() else (System.currentTimeMillis() % 100000).toInt()
+
+        val me = Person.Builder().setName("אני").build()
+        val sender = Person.Builder().setName(displayTitle).build()
+        val msgStyle = NotificationCompat.MessagingStyle(me)
+            .addMessage(displayBody, System.currentTimeMillis(), sender)
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.sym_action_chat)
             .setContentTitle(displayTitle)
             .setContentText(displayBody)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(displayBody))
+            .setStyle(msgStyle)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(openPi)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+
+        // Android Auto & inline reply support
+        if (!isVaulted) {
+            val remoteInput = RemoteInput.Builder(NotificationActionReceiver.KEY_TEXT_REPLY)
+                .setLabel("השב...")
+                .build()
+            val replyIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_INLINE_REPLY
+                putExtra(NotificationActionReceiver.EXTRA_ADDRESS, senderTitle)
+                putExtra(NotificationActionReceiver.EXTRA_THREAD_ID, threadId)
+                putExtra(NotificationActionReceiver.EXTRA_NOTIF_ID, notifId)
+            }
+            val replyPi = PendingIntent.getBroadcast(
+                context,
+                notifId + 40000,
+                replyIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+            )
+            val replyAction = NotificationCompat.Action.Builder(
+                android.R.drawable.ic_menu_send,
+                "השב",
+                replyPi
+            )
+                .addRemoteInput(remoteInput)
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                .setShowsUserInterface(false)
+                .build()
+            builder.addAction(replyAction)
+        }
 
         if (otpCode != null && !isVaulted) {
             val copyIntent = Intent(context, NotificationActionReceiver::class.java).apply {
@@ -118,6 +156,6 @@ object NotificationHelper {
             )
         }
 
-        NotificationManagerCompat.from(context).notify(threadId.toInt(), builder.build())
+        NotificationManagerCompat.from(context).notify(notifId, builder.build())
     }
 }
