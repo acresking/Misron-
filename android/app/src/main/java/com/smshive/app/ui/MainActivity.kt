@@ -279,6 +279,8 @@ private fun MisronRoot(
 
         Screen.CHAT -> {
             val thread = threads.firstOrNull { it.threadId == activeThreadId }
+            val group = activeAddress.contains(',')
+            val appearance by remember(activeThreadId) { vm.chatAppearance(activeThreadId) }.collectAsState(initial = null)
             ChatScreen(
                 title = activeTitle,
                 address = activeAddress,
@@ -287,14 +289,16 @@ private fun MisronRoot(
                 contacts = contacts,
                 initialSubId = activeSubId,
                 templates = templates,
-                wallpaper = settings.chatWallpaper,
-                bubbleAccent = settings.bubbleAccent,
+                wallpaper = appearance?.first ?: settings.chatWallpaper,
+                bubbleAccent = appearance?.second ?: settings.bubbleAccent,
                 onBack = {
                     vm.closeActiveThread()
                     currentScreen = Screen.INBOX
                 },
                 onSend = { addr, body, subId ->
-                    vm.sendSms(addr, body, subId) { newThreadId ->
+                    if (group) {
+                        vm.sendGroupSms(activeAddress.split(','), activeTitle, body, subId)
+                    } else vm.sendSms(addr, body, subId) { newThreadId ->
                         if (activeThreadId == 0L || activeThreadId == -1L) {
                             if (newThreadId != 0L) {
                                 activeThreadId = newThreadId
@@ -322,9 +326,15 @@ private fun MisronRoot(
                     if (activeThreadId != 0L) vm.deleteMessage(msgId, activeThreadId)
                 },
                 onUseTemplate = vm::useTemplate,
-                onChangeAppearance = vm::setChatAppearance,
+                onChangeAppearance = { wallpaper, accent -> vm.setChatAppearance(activeThreadId, wallpaper, accent) },
                 notificationsMuted = thread?.isMuted ?: false,
-                onMuteNotifications = thread?.let { summary -> { muted -> vm.setThreadMuted(summary, muted) } }
+                onMuteNotifications = thread?.let { summary -> { muted -> vm.setThreadMuted(summary, muted) } },
+                onNewGroup = { showNewGroupDialog = true },
+                isGroup = group,
+                onArchive = thread?.let { item -> { vm.toggleArchive(item) } },
+                onBlock = thread?.let { item -> { vm.toggleBlock(item) } },
+                isArchived = thread?.isArchived == true,
+                isBlocked = thread?.isBlocked == true
             )
         }
 
@@ -414,6 +424,10 @@ private fun NewGroupDialog(
     var groupName by remember { mutableStateOf("") }
     var firstMsg by remember { mutableStateOf("") }
     var selectedNumbers by remember { mutableStateOf(setOf<String>()) }
+    var query by remember { mutableStateOf("") }
+    val shownContacts = remember(contacts, query) {
+        contacts.filter { it.name.contains(query, true) || it.phoneNumber.contains(query) }
+    }
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
@@ -433,14 +447,20 @@ private fun NewGroupDialog(
                     onValueChange = { firstMsg = it },
                     label = { androidx.compose.material3.Text("הודעה ראשונה לקבוצה") }
                 )
-                androidx.compose.material3.Text("בחר משתתפים (${selectedNumbers.size}):")
+                androidx.compose.material3.OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { androidx.compose.material3.Text("חיפוש משתתפים") },
+                    singleLine = true
+                )
+                androidx.compose.material3.Text("${selectedNumbers.size} משתתפים • כל משתתף יקבל SMS נפרד")
                 androidx.compose.foundation.lazy.LazyColumn(
                     modifier = androidx.compose.ui.Modifier
                         .fillMaxWidth()
                         .height(200.dp)
                 ) {
-                    items(contacts.take(40).size) { idx ->
-                        val c = contacts[idx]
+                    items(shownContacts.size) { idx ->
+                        val c = shownContacts[idx]
                         val checked = c.phoneNumber in selectedNumbers
                         androidx.compose.material3.Surface(
                             onClick = {
@@ -467,11 +487,8 @@ private fun NewGroupDialog(
         },
         confirmButton = {
             androidx.compose.material3.Button(
-                onClick = {
-                    if (selectedNumbers.isNotEmpty() && firstMsg.isNotBlank()) {
-                        onCreateGroup(selectedNumbers.toList(), groupName, firstMsg)
-                    }
-                }
+                enabled = selectedNumbers.size >= 2 && firstMsg.isNotBlank(),
+                onClick = { onCreateGroup(selectedNumbers.toList(), groupName.trim(), firstMsg.trim()) }
             ) { androidx.compose.material3.Text("צור ושלח") }
         },
         dismissButton = {

@@ -4,6 +4,9 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.Context
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.content.Intent
 import android.telephony.SmsMessage
 import android.content.pm.PackageManager
@@ -88,6 +91,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -134,21 +138,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private val stickerPack = listOf(
-    "👋" to "היי!",
-    "❤️" to "אוהב/ת",
-    "👍" to "סגור!",
-    "😂" to "חחח",
-    "🎉" to "מזל טוב!",
-    "🔥" to "אש!",
-    "🙏" to "תודה רבה!",
-    "🚀" to "בדרך!",
-    "☕" to "קפה?",
-    "🏠" to "הגעתי הביתה",
-    "⏰" to "מאחר/ת בדקה",
-    "✅" to "בוצע!"
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
@@ -171,10 +160,19 @@ fun ChatScreen(
     onUseTemplate: (MessageTemplateEntity) -> Unit,
     onChangeAppearance: (ChatWallpaper, BubbleAccent) -> Unit,
     notificationsMuted: Boolean,
-    onMuteNotifications: ((Boolean) -> Unit)?
+    onMuteNotifications: ((Boolean) -> Unit)?,
+    onNewGroup: () -> Unit,
+    isGroup: Boolean,
+    onArchive: (() -> Unit)?,
+    onBlock: (() -> Unit)?,
+    isArchived: Boolean,
+    isBlocked: Boolean
 ) {
     val context = LocalContext.current
-    var draft by remember { mutableStateOf("") }
+    var editor by rememberSaveable(address, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue())
+    }
+    val draft = editor.text
     var targetAddress by remember(address) { mutableStateOf(address) }
     var selectedContactName by remember(address) { mutableStateOf("") }
     var selectedSubId by remember(initialSubId, sims) {
@@ -186,7 +184,7 @@ fun ChatScreen(
     var showSimMenu by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var showTemplatesSheet by remember { mutableStateOf(false) }
-    var showStickersSheet by remember { mutableStateOf(false) }
+    var showEmojiPicker by remember { mutableStateOf(false) }
     var showContactAttachDialog by remember { mutableStateOf(false) }
     var showAppearanceSheet by remember { mutableStateOf(false) }
     var showChatDetails by remember(address) { mutableStateOf(false) }
@@ -302,7 +300,10 @@ fun ChatScreen(
                     }
                 },
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = if (address.isNotBlank()) Modifier.clickable { showChatDetails = true } else Modifier,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         val headerTitle = selectedContactName.ifBlank { title }.ifBlank { "הודעה חדשה" }
                         val headerAddr = address.ifBlank { targetAddress }
                         if (headerAddr.isNotBlank()) {
@@ -329,8 +330,12 @@ fun ChatScreen(
                             )
                             Text(
                                 text = buildString {
-                                    if (headerAddr.isNotBlank() && headerTitle != headerAddr) append("$headerAddr • ")
-                                    append("SMS / MMS")
+                                    if (isGroup) {
+                                        append("${address.split(',').size} משתתפים")
+                                    } else {
+                                        if (headerAddr.isNotBlank() && headerTitle != headerAddr) append("$headerAddr • ")
+                                        append("SMS / MMS")
+                                    }
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -344,8 +349,10 @@ fun ChatScreen(
                             Icon(Icons.Default.Info, contentDescription = "פרטי שיחה וקישורים")
                         }
                     }
-                    IconButton(onClick = { showAppearanceSheet = true }) {
-                        Icon(Icons.Default.Palette, contentDescription = "עיצוב ורקע שיחה")
+                    if (address.isBlank()) {
+                        IconButton(onClick = onNewGroup) {
+                            Icon(Icons.Default.GroupAdd, contentDescription = "קבוצה חדשה")
+                        }
                     }
                     if (messages.isNotEmpty()) {
                         IconButton(onClick = {
@@ -576,26 +583,26 @@ fun ChatScreen(
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        IconButton(onClick = { showAttachSheet = true }) {
+                        if (!isGroup) IconButton(onClick = { showAttachSheet = true }) {
                             Icon(
                                 Icons.Default.Add,
-                                contentDescription = "צרף קובץ / מיקום / סטיקר",
+                                contentDescription = "הוסף מדיה או מיקום",
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        IconButton(onClick = { showStickersSheet = true }) {
+                        IconButton(onClick = { showEmojiPicker = true }) {
                             Icon(
                                 Icons.Default.EmojiEmotions,
-                                contentDescription = "סטיקרים ו-GIF",
+                                contentDescription = "אימוג׳ים",
                                 tint = MaterialTheme.colorScheme.secondary
                             )
                         }
 
                         OutlinedTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
+                            value = editor,
+                            onValueChange = { editor = it },
                             placeholder = {
-                                Text("הודעת SMS")
+                                Text(if (isGroup) "הודעה לחברי הקבוצה" else "הודעת SMS")
                             },
                             maxLines = 5,
                             colors = OutlinedTextFieldDefaults.colors(
@@ -610,7 +617,7 @@ fun ChatScreen(
 
                         Spacer(Modifier.width(6.dp))
 
-                        if (draft.isBlank()) {
+                        if (draft.isBlank() && !isGroup) {
                             // Voice note button
                             Surface(
                                 onClick = {
@@ -675,7 +682,7 @@ fun ChatScreen(
                                     val dest = targetAddress.trim()
                                     if (text.isNotEmpty() && dest.isNotEmpty()) {
                                         onSend(dest, text, selectedSubId)
-                                        draft = ""
+                                        editor = TextFieldValue()
                                     }
                                 },
                                 shape = CircleShape,
@@ -737,9 +744,9 @@ fun ChatScreen(
                         showAttachSheet = false
                         showContactAttachDialog = true
                     }
-                    AttachGridItem(Icons.Default.EmojiEmotions, "סטיקרים") {
+                    AttachGridItem(Icons.Default.EmojiEmotions, "אימוג׳ים") {
                         showAttachSheet = false
-                        showStickersSheet = true
+                        showEmojiPicker = true
                     }
                     AttachGridItem(Icons.Default.FlashOn, "תבניות") {
                         showAttachSheet = false
@@ -759,44 +766,31 @@ fun ChatScreen(
         }
     }
 
-    // Stickers & GIF Sheet
-    if (showStickersSheet) {
-        ModalBottomSheet(onDismissRequest = { showStickersSheet = false }) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("סטיקרים ותגובות מהירות", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                stickerPack.chunked(4).forEach { rowItems ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        rowItems.forEach { (emoji, label) ->
-                            Surface(
+    if (showEmojiPicker) {
+        ModalBottomSheet(onDismissRequest = { showEmojiPicker = false }) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text("אימוג׳ים", style = MaterialTheme.typography.titleMedium)
+                listOf(
+                    "😀 😃 😄 😁 😆 😅 😂 🤣 😊 🙂 🙃 😉 😍 🥰 😘 😎 🤩 🤔 🙄 😴 😢 😭 😡 🤯",
+                    "👍 👎 👏 🙌 🙏 👋 🤝 💪 ✌️ 🤞 👌 🤟 🫶 ❤️ 🩷 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕",
+                    "🔥 ✨ ⭐ 🎉 🎊 🎂 🎁 ☀️ 🌙 🌈 ☕ 🍕 🍔 🍿 🎵 ⚽ 🏆 🚀 ✅ ❌ ❗ ❓ 💯 ⏰"
+                ).flatMap { it.split(" ") }.chunked(8).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        row.forEach { emoji ->
+                            TextButton(
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(0.dp),
                                 onClick = {
-                                    val dest = targetAddress.trim()
-                                    if (dest.isNotEmpty()) {
-                                        onSend(dest, "$emoji $label", selectedSubId)
-                                        showStickersSheet = false
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier.width(76.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(emoji, fontSize = 26.sp)
-                                    Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    val start = editor.selection.min
+                                    val end = editor.selection.max
+                                    val text = editor.text.replaceRange(start, end, emoji)
+                                    editor = TextFieldValue(text, TextRange(start + emoji.length))
                                 }
-                            }
+                            ) { Text(emoji, fontSize = 22.sp) }
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                TextButton(onClick = { showEmojiPicker = false }) { Text("סיום") }
             }
         }
     }
@@ -823,7 +817,27 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(title.ifBlank { address }, style = MaterialTheme.typography.headlineSmall)
-                if (title.isNotBlank() && title != address) Text(address)
+                if (title.isNotBlank() && title != address) {
+                    Text(if (isGroup) address.split(',').joinToString(" • ") else address)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        showChatDetails = false
+                        showAppearanceSheet = true
+                    }) { Text("עיצוב שיחה") }
+                    if (onArchive != null) {
+                        TextButton(onClick = {
+                            showChatDetails = false
+                            onArchive()
+                        }) { Text(if (isArchived) "החזרה מהארכיון" else "העברה לארכיון") }
+                    }
+                    if (onBlock != null && !isGroup) {
+                        TextButton(onClick = {
+                            showChatDetails = false
+                            onBlock()
+                        }) { Text(if (isBlocked) "ביטול חסימה" else "חסימה") }
+                    }
+                }
                 if (onMuteNotifications != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -964,7 +978,7 @@ fun ChatScreen(
                 templates.forEach { tpl ->
                     Surface(
                         onClick = {
-                            draft = if (draft.isBlank()) tpl.body else "$draft\n${tpl.body}"
+                            editor = TextFieldValue(if (draft.isBlank()) tpl.body else "$draft\n${tpl.body}").let { it.copy(selection = TextRange(it.text.length)) }
                             onUseTemplate(tpl)
                             showTemplatesSheet = false
                         },
@@ -1004,7 +1018,7 @@ fun ChatScreen(
                         Surface(
                             onClick = {
                                 onSchedule(targetAddress.trim(), draft.trim(), mins, selectedSubId)
-                                draft = ""
+                                editor = TextFieldValue()
                                 showScheduleDialog = false
                             },
                             shape = RoundedCornerShape(12.dp),

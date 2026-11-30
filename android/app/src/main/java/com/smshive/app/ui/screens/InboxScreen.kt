@@ -61,6 +61,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -164,6 +165,8 @@ fun InboxScreen(
 ) {
     val context = LocalContext.current
     var showProfileDialog by remember { mutableStateOf(false) }
+    var showProfileMenu by remember { mutableStateOf(false) }
+    var showComposeMenu by remember { mutableStateOf(false) }
 
     val totalUnread = remember(threads) {
         threads.filter { !it.isVaulted && !it.isArchived && !it.isSpam && !it.isTrashed }.sumOf { it.unreadCount }
@@ -183,6 +186,7 @@ fun InboxScreen(
             if (t.isVaulted) return@filter false
             val matchesFilter = when (activeFilter) {
                 InboxFilter.ALL -> !t.isTrashed && !t.isArchived && !t.isSpam && !t.isBlocked
+                InboxFilter.GROUPS -> !t.isTrashed && !t.isArchived && !t.isSpam && !t.isBlocked && t.address.contains(',')
                 InboxFilter.UNREAD -> !t.isTrashed && !t.isArchived && !t.isSpam && !t.isBlocked && t.unreadCount > 0
                 InboxFilter.OTP -> !t.isTrashed && !t.isArchived && !t.isSpam && t.detectedOtp != null
                 InboxFilter.ARCHIVED -> !t.isTrashed && t.isArchived
@@ -335,7 +339,7 @@ fun InboxScreen(
                                     .size(34.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primary)
-                                    .clickable { showProfileDialog = true },
+                                    .clickable { showProfileMenu = true },
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (userBitmap != null) {
@@ -361,14 +365,26 @@ fun InboxScreen(
         },
         floatingActionButton = {
             if (!selectionMode) {
-                ExtendedFloatingActionButton(
-                    onClick = onNewMessageClick,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    shape = RoundedCornerShape(18.dp),
-                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("התחל צ'אט", fontWeight = FontWeight.SemiBold) }
-                )
+                Box {
+                    ExtendedFloatingActionButton(
+                        onClick = { showComposeMenu = true },
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = RoundedCornerShape(18.dp),
+                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                        text = { Text("הודעה חדשה", fontWeight = FontWeight.SemiBold) }
+                    )
+                    DropdownMenu(expanded = showComposeMenu, onDismissRequest = { showComposeMenu = false }) {
+                        DropdownMenuItem(text = { Text("הודעה אישית") }, onClick = {
+                            showComposeMenu = false
+                            onNewMessageClick()
+                        })
+                        DropdownMenuItem(text = { Text("קבוצה חדשה") }, onClick = {
+                            showComposeMenu = false
+                            onNewGroupClick()
+                        })
+                    }
+                }
             }
         }
     ) { padding ->
@@ -455,6 +471,12 @@ fun InboxScreen(
                     selected = activeFilter == InboxFilter.ALL,
                     onClick = { onFilterChange(InboxFilter.ALL) },
                     label = { Text("הכל") },
+                    colors = chipColors
+                )
+                FilterChip(
+                    selected = activeFilter == InboxFilter.GROUPS,
+                    onClick = { onFilterChange(InboxFilter.GROUPS) },
+                    label = { Text("קבוצות") },
                     colors = chipColors
                 )
                 FilterChip(
@@ -561,12 +583,58 @@ fun InboxScreen(
         }
     }
 
+    if (showProfileMenu) {
+        ModalBottomSheet(onDismissRequest = { showProfileMenu = false }) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                        Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                            if (userBitmap != null) {
+                                Image(userBitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            } else {
+                                Text(userAvatarEmoji.ifBlank { userName.take(1).ifBlank { "מ" } }, fontSize = 24.sp)
+                            }
+                        }
+                    }
+                    Column {
+                        Text(userName.ifBlank { "הפרופיל שלי" }, style = MaterialTheme.typography.titleLarge)
+                        TextButton(onClick = {
+                            showProfileMenu = false
+                            showProfileDialog = true
+                        }) { Text("עריכת פרופיל") }
+                    }
+                }
+                HorizontalDivider()
+                DropdownMenuItem(text = { Text("הגדרות") }, onClick = {
+                    showProfileMenu = false
+                    onSettingsClick()
+                })
+                DropdownMenuItem(text = { Text("ארכיון") }, onClick = {
+                    showProfileMenu = false
+                    onFilterChange(InboxFilter.ARCHIVED)
+                })
+                DropdownMenuItem(text = { Text("ספאם וחסומים") }, onClick = {
+                    showProfileMenu = false
+                    onFilterChange(InboxFilter.SPAM)
+                })
+            }
+        }
+    }
+
     if (showProfileDialog) {
         var nameInput by remember(userName) { mutableStateOf(userName) }
         var emojiInput by remember(userAvatarEmoji) { mutableStateOf(userAvatarEmoji) }
         var photoInput by remember(userPhotoUri) { mutableStateOf(userPhotoUri) }
-        val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-            if (uri != null) photoInput = uri.toString()
+        val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) {
+                val retained = runCatching {
+                    context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }.isSuccess
+                if (retained) photoInput = uri.toString()
+            }
         }
 
         AlertDialog(
@@ -598,7 +666,7 @@ fun InboxScreen(
                         }
                     }
                     OutlinedButton(
-                        onClick = { photoPicker.launch("image/*") },
+                        onClick = { photoPicker.launch(arrayOf("image/*")) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(if (photoInput.isNotBlank()) "תמונה נבחרה (לחץ להחלפה)" else "בחר תמונת פרופיל מהגלריה")

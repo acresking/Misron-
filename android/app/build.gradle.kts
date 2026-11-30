@@ -13,8 +13,8 @@ android {
         applicationId = "com.smshive.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10004
-        versionName = "1.0.3"
+        versionCode = 10005
+        versionName = "1.0.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

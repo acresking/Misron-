@@ -41,7 +41,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class InboxFilter {
-    ALL, UNREAD, OTP, ARCHIVED, SPAM, TRASH
+    ALL, GROUPS, UNREAD, OTP, ARCHIVED, SPAM, TRASH
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -348,8 +348,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setChatAppearance(wallpaper: ChatWallpaper, accent: BubbleAccent) {
-        viewModelScope.launch { prefs.setChatAppearance(wallpaper, accent) }
+    fun chatAppearance(threadId: Long) = prefs.chatAppearance(threadId).withReadRecovery()
+
+    fun setChatAppearance(threadId: Long, wallpaper: ChatWallpaper, accent: BubbleAccent) {
+        viewModelScope.launch { prefs.setChatAppearance(threadId, wallpaper, accent) }
     }
 
     fun setUserProfile(name: String, avatarEmoji: String, photoUri: String) {

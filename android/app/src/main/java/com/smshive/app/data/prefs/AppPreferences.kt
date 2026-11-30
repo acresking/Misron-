@@ -130,10 +130,16 @@ class AppPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
-    suspend fun setChatAppearance(wallpaper: ChatWallpaper, accent: BubbleAccent) {
+    fun chatAppearance(threadId: Long): Flow<Pair<ChatWallpaper, BubbleAccent>?> = context.dataStore.data.map { prefs ->
+        val wallpaper = prefs[stringPreferencesKey("chat_wallpaper_$threadId")] ?: return@map null
+        val accent = prefs[stringPreferencesKey("bubble_accent_$threadId")] ?: return@map null
+        runCatching { ChatWallpaper.valueOf(wallpaper) to BubbleAccent.valueOf(accent) }.getOrNull()
+    }
+
+    suspend fun setChatAppearance(threadId: Long, wallpaper: ChatWallpaper, accent: BubbleAccent) {
         context.dataStore.edit {
-            it[Keys.CHAT_WALLPAPER] = wallpaper.name
-            it[Keys.BUBBLE_ACCENT] = accent.name
+            it[stringPreferencesKey("chat_wallpaper_$threadId")] = wallpaper.name
+            it[stringPreferencesKey("bubble_accent_$threadId")] = accent.name
         }
     }
 

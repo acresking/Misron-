@@ -777,16 +777,20 @@ class SmsRepository(
             val now = System.currentTimeMillis()
             val title = groupTitle.ifBlank { "קבוצה (${addresses.size})" }
 
-            db.threadMetaDao().upsert(
-                ThreadMetaEntity(
-                    threadId = groupThreadId,
-                    address = membersStr,
-                    isGroup = true,
-                    groupTitle = title,
-                    groupMembers = membersStr,
-                    lastReadAt = now
+            if (db.threadMetaDao().getById(groupThreadId) == null) {
+                db.threadMetaDao().upsert(
+                    ThreadMetaEntity(
+                        threadId = groupThreadId,
+                        address = membersStr,
+                        isGroup = true,
+                        groupTitle = title,
+                        groupMembers = membersStr,
+                        lastReadAt = now
+                    )
                 )
-            )
+            }
+            val accepted = addresses.count { addr -> sendSms(addr, body, subscriptionId).isSuccess }
+            require(accepted > 0) { "לא ניתן לשלוח לאף אחד מחברי הקבוצה" }
             db.localMessageDao().insert(
                 LocalMessageEntity(
                     threadId = groupThreadId,
@@ -797,9 +801,6 @@ class SmsRepository(
                 )
             )
 
-            addresses.forEach { addr ->
-                runCatching { sendSms(addr, body, subscriptionId) }
-            }
             groupThreadId
         }
     }
