@@ -34,6 +34,12 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -92,9 +98,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -164,7 +170,6 @@ fun ChatScreen(
     onChangeAppearance: (ChatWallpaper, BubbleAccent) -> Unit,
     notificationsMuted: Boolean,
     onMuteNotifications: ((Boolean) -> Unit)?,
-    onNewGroup: () -> Unit,
     isGroup: Boolean,
     isMmsGroup: Boolean,
     starredMessages: Set<Long>,
@@ -179,6 +184,9 @@ fun ChatScreen(
         mutableStateOf(TextFieldValue())
     }
     val draft = editor.text
+    var replyQuote by rememberSaveable(address) { mutableStateOf<String?>(null) }
+    val outgoingText = replyQuote?.let { "> $it\n${draft.trim()}" } ?: draft.trim()
+    val composerFocus = remember { FocusRequester() }
     var targetAddress by remember(address) { mutableStateOf(address) }
     var selectedContactName by remember(address) { mutableStateOf("") }
     var selectedSubId by remember(initialSubId, sims) {
@@ -353,11 +361,6 @@ fun ChatScreen(
                     if (address.isNotBlank()) {
                         IconButton(onClick = { showChatDetails = true }) {
                             Icon(Icons.Default.Info, contentDescription = "פרטי שיחה וקישורים")
-                        }
-                    }
-                    if (address.isBlank()) {
-                        IconButton(onClick = onNewGroup) {
-                            Icon(Icons.Default.GroupAdd, contentDescription = "קבוצה חדשה")
                         }
                     }
                     if (messages.isNotEmpty()) {
@@ -535,9 +538,8 @@ fun ChatScreen(
                             starred = msg.id in starredMessages,
                             onToggleStar = { onToggleStar(msg.id) },
                             onReply = {
-                                val quote = msg.body.trim().lineSequence().firstOrNull().orEmpty().take(140)
-                                val text = listOf("> $quote", editor.text).joinToString("\n")
-                                editor = TextFieldValue(text, TextRange(text.length))
+                                replyQuote = msg.body.trim().lineSequence().firstOrNull().orEmpty().take(140)
+                                composerFocus.requestFocus()
                             },
                             onDeleteMessage = { onDeleteMessage(msg.id) }
                         )
@@ -577,9 +579,25 @@ fun ChatScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    if (draft.isNotEmpty()) {
-                        val (parts, units, remaining) = remember(draft) {
-                            SmsMessage.calculateLength(draft, false)
+                    replyQuote?.let { quote ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                quote, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(start = 10.dp),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            IconButton(onClick = { replyQuote = null }) {
+                                Icon(Icons.Default.Close, contentDescription = "בטל מענה")
+                            }
+                        }
+                    }
+                    if (draft.isNotEmpty() && !isMmsGroup) {
+                        val (parts, units, remaining) = remember(outgoingText) {
+                            SmsMessage.calculateLength(outgoingText, false)
                         }
                         Text(
                             text = "$units/${units + remaining} · $parts SMS",
@@ -624,7 +642,7 @@ fun ChatScreen(
                                 focusedBorderColor = Color.Transparent,
                                 unfocusedBorderColor = Color.Transparent
                             ),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).focusRequester(composerFocus),
                             shape = RoundedCornerShape(26.dp)
                         )
 
@@ -694,8 +712,9 @@ fun ChatScreen(
                                     val text = draft.trim()
                                     val dest = targetAddress.trim()
                                     if (text.isNotEmpty() && dest.isNotEmpty()) {
-                                        onSend(dest, text, selectedSubId)
+                                        onSend(dest, outgoingText, selectedSubId)
                                         editor = TextFieldValue()
+                                        replyQuote = null
                                     }
                                 },
                                 shape = CircleShape,
@@ -780,31 +799,11 @@ fun ChatScreen(
     }
 
     if (showEmojiPicker) {
-        ModalBottomSheet(onDismissRequest = { showEmojiPicker = false }) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text("אימוג׳ים", style = MaterialTheme.typography.titleMedium)
-                listOf(
-                    "😀 😃 😄 😁 😆 😅 😂 🤣 😊 🙂 🙃 😉 😍 🥰 😘 😎 🤩 🤔 🙄 😴 😢 😭 😡 🤯",
-                    "👍 👎 👏 🙌 🙏 👋 🤝 💪 ✌️ 🤞 👌 🤟 🫶 ❤️ 🩷 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕",
-                    "🔥 ✨ ⭐ 🎉 🎊 🎂 🎁 ☀️ 🌙 🌈 ☕ 🍕 🍔 🍿 🎵 ⚽ 🏆 🚀 ✅ ❌ ❗ ❓ 💯 ⏰"
-                ).flatMap { it.split(" ") }.chunked(8).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        row.forEach { emoji ->
-                            TextButton(
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(0.dp),
-                                onClick = {
-                                    val start = editor.selection.min
-                                    val end = editor.selection.max
-                                    val text = editor.text.replaceRange(start, end, emoji)
-                                    editor = TextFieldValue(text, TextRange(start + emoji.length))
-                                }
-                            ) { Text(emoji, fontSize = 22.sp) }
-                        }
-                    }
-                }
-                TextButton(onClick = { showEmojiPicker = false }) { Text("סיום") }
-            }
+        EmojiPicker(onDismiss = { showEmojiPicker = false }) { emoji ->
+            val start = editor.selection.min
+            val end = editor.selection.max
+            val text = editor.text.replaceRange(start, end, emoji)
+            editor = TextFieldValue(text, TextRange(start + emoji.length))
         }
     }
 
@@ -1060,8 +1059,9 @@ fun ChatScreen(
                     ).forEach { (mins, label) ->
                         Surface(
                             onClick = {
-                                onSchedule(targetAddress.trim(), draft.trim(), mins, selectedSubId)
+                                onSchedule(targetAddress.trim(), outgoingText, mins, selectedSubId)
                                 editor = TextFieldValue()
+                                replyQuote = null
                                 showScheduleDialog = false
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -1210,6 +1210,23 @@ private fun MessageBubble(
         } else null
     }
 
+    var replyOffset by remember(msg.id) { mutableStateOf(0f) }
+    val currentReply by rememberUpdatedState(onReply)
+    val swipeModifier = if (msg.body.isNotBlank()) Modifier.pointerInput(msg.id) {
+        val threshold = 58.dp.toPx()
+        detectHorizontalDragGestures(
+            onDragCancel = { replyOffset = 0f },
+            onDragEnd = {
+                val reply = kotlin.math.abs(replyOffset) >= threshold
+                replyOffset = 0f
+                if (reply) currentReply()
+            }
+        ) { change, delta ->
+            change.consume()
+            replyOffset = (replyOffset + delta).coerceIn(-threshold * 1.35f, threshold * 1.35f)
+        }
+    } else Modifier
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
@@ -1230,6 +1247,8 @@ private fun MessageBubble(
                 },
                 modifier = Modifier
                     .widthIn(max = 315.dp)
+                    .then(swipeModifier)
+                    .graphicsLayer { translationX = replyOffset }
                     .combinedClickable(
                         onClick = { if (msg.mediaUri != null && !msg.isSpam) openMessageMedia(context, msg) },
                         onLongClick = { showBubbleMenu = true }

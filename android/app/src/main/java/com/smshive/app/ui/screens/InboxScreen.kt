@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
@@ -48,7 +48,6 @@ import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -148,7 +147,6 @@ fun InboxScreen(
     onFilterChange: (InboxFilter) -> Unit,
     onThreadClick: (ThreadSummary) -> Unit,
     onNewMessageClick: () -> Unit,
-    onNewGroupClick: () -> Unit,
     onVaultClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onCopyOtp: (String) -> Unit,
@@ -166,7 +164,6 @@ fun InboxScreen(
     val context = LocalContext.current
     var showProfileDialog by remember { mutableStateOf(false) }
     var showProfileMenu by remember { mutableStateOf(false) }
-    var showComposeMenu by remember { mutableStateOf(false) }
 
     val totalUnread = remember(threads) {
         threads.filter { !it.isVaulted && !it.isArchived && !it.isSpam && !it.isTrashed }.sumOf { it.unreadCount }
@@ -310,13 +307,7 @@ fun InboxScreen(
                                         )
                                     }
                                 }
-                                IconButton(onClick = onNewGroupClick) {
-                                    Icon(
-                                        Icons.Default.GroupAdd,
-                                        contentDescription = "קבוצה חדשה",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+
                                 IconButton(onClick = onVaultClick) {
                                     Icon(
                                         Icons.Default.Lock,
@@ -324,38 +315,44 @@ fun InboxScreen(
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                IconButton(onClick = onSettingsClick) {
-                                    Icon(
-                                        Icons.Default.Settings,
-                                        contentDescription = "הגדרות",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+
                             }
                             Spacer(Modifier.width(4.dp))
-                            // User Profile Avatar Pill
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary)
-                                    .clickable { showProfileMenu = true },
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.clip(RoundedCornerShape(20.dp))
+                                    .clickable(onClickLabel = "פתח פרופיל") { showProfileMenu = true }
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (userBitmap != null) {
-                                    Image(
-                                        bitmap = userBitmap,
-                                        contentDescription = "פרופיל",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
+                                if (userName.isNotBlank() && searchQuery.isBlank()) {
                                     Text(
-                                        text = userAvatarEmoji.ifBlank { userName.take(1).ifBlank { "מ" } },
-                                        fontSize = 16.sp,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        fontWeight = FontWeight.Bold
+                                        userName, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 62.dp).padding(end = 6.dp),
+                                        style = MaterialTheme.typography.labelMedium
                                     )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (userBitmap != null) {
+                                        Image(
+                                            bitmap = userBitmap,
+                                            contentDescription = "פרופיל",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = userAvatarEmoji.ifBlank { userName.take(1).ifBlank { "מ" } },
+                                            fontSize = 16.sp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -365,26 +362,14 @@ fun InboxScreen(
         },
         floatingActionButton = {
             if (!selectionMode) {
-                Box {
-                    ExtendedFloatingActionButton(
-                        onClick = { showComposeMenu = true },
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        shape = RoundedCornerShape(18.dp),
-                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                        text = { Text("הודעה חדשה", fontWeight = FontWeight.SemiBold) }
-                    )
-                    DropdownMenu(expanded = showComposeMenu, onDismissRequest = { showComposeMenu = false }) {
-                        DropdownMenuItem(text = { Text("הודעה אישית") }, onClick = {
-                            showComposeMenu = false
-                            onNewMessageClick()
-                        })
-                        DropdownMenuItem(text = { Text("קבוצה חדשה") }, onClick = {
-                            showComposeMenu = false
-                            onNewGroupClick()
-                        })
-                    }
-                }
+                ExtendedFloatingActionButton(
+                    onClick = onNewMessageClick,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = RoundedCornerShape(18.dp),
+                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                    text = { Text("הודעה חדשה", fontWeight = FontWeight.SemiBold) }
+                )
             }
         }
     ) { padding ->
@@ -589,7 +574,14 @@ fun InboxScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        showProfileMenu = false
+                        showProfileDialog = true
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
                     Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
                         Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
                             if (userBitmap != null) {
@@ -599,13 +591,7 @@ fun InboxScreen(
                             }
                         }
                     }
-                    Column {
-                        Text(userName.ifBlank { "הפרופיל שלי" }, style = MaterialTheme.typography.titleLarge)
-                        TextButton(onClick = {
-                            showProfileMenu = false
-                            showProfileDialog = true
-                        }) { Text("עריכת פרופיל") }
-                    }
+                    Text(userName.ifBlank { "הפרופיל שלי" }, style = MaterialTheme.typography.titleLarge)
                 }
                 HorizontalDivider()
                 DropdownMenuItem(text = { Text("הגדרות") }, onClick = {

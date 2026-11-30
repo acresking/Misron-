@@ -30,9 +30,33 @@ object SmsReactions {
         "Removed an exclamation from" to "‼️",
         "Removed a question mark from" to "❓"
     )
+    private val hebrewEmoji = mapOf(
+        "לב" to "❤️",
+        "אהבתי" to "👍",
+        "לייק" to "👍",
+        "לא אהבתי" to "👎",
+        "צחוק" to "😂",
+        "הדגשה" to "‼️",
+        "סימן קריאה" to "‼️",
+        "שאלה" to "❓",
+        "סימן שאלה" to "❓"
+    )
+    private val hebrewFallback = Regex("""^(הוסיף(?:/ה)?|הסיר(?:/ה)?)\s+(.+?)\s+(להודעה|מההודעה)$""")
+    private data class Fallback(val emoji: String, val removed: Boolean)
+
+    private fun parsePrefix(prefix: String): Fallback? {
+        appleRemovals[prefix]?.let { return Fallback(it, true) }
+        (appleReactions[prefix] ?: prefix.takeIf { it in supportedEmoji })?.let { return Fallback(it, false) }
+        val (action, label, preposition) = hebrewFallback.matchEntire(prefix)?.destructured ?: return null
+        val removed = action.startsWith("הסיר")
+        if (removed != (preposition == "מההודעה")) return null
+        val emoji = hebrewEmoji[label] ?: return null
+        return Fallback(emoji, removed)
+    }
+
     private val supportedEmoji = choices.map { it.first }.toSet()
     private val fallbackPattern = Regex(
-        """^(.+?)\s+[“"]([\s\S]+)[”"]$"""
+        """^(.+?)\s+[“"״]([\s\S]+)[”"״]$"""
     )
 
     data class Timeline(
@@ -41,6 +65,12 @@ object SmsReactions {
     )
 
     fun encode(emoji: String, body: String): String = "$emoji “${body.trim()}”"
+
+    fun preview(body: String): String {
+        val prefix = fallbackPattern.matchEntire(body.trim())?.groupValues?.get(1) ?: return body
+        val fallback = parsePrefix(prefix) ?: return body
+        return if (fallback.removed) "הוסרה תגובה ${fallback.emoji}" else "תגובה ${fallback.emoji}"
+    }
 
     fun resolve(messages: List<ChatMessage>): Timeline {
         val visible = mutableListOf<ChatMessage>()
@@ -54,13 +84,13 @@ object SmsReactions {
                 message.status in setOf(MessageStatus.RECEIVED, MessageStatus.SENT, MessageStatus.DELIVERED)
             ) {
                 val (prefix, quote) = match.destructured
-                val removed = appleRemovals[prefix]
-                val emoji = removed ?: appleReactions[prefix] ?: prefix.takeIf { it in supportedEmoji }
+                val fallback = parsePrefix(prefix)
                 val key = Triple(message.threadId, !message.isIncoming, quote.trim())
                 val target = candidates[key]
-                if (emoji != null && key !in ambiguous && target != null && target.timestamp <= message.timestamp) {
+                if (fallback != null && key !in ambiguous && target != null && target.timestamp <= message.timestamp) {
                     val badges = reactions.getOrPut(target) { mutableListOf() }
-                    if (removed != null) badges.remove(emoji) else if (emoji !in badges) badges.add(emoji)
+                    if (fallback.removed) badges.remove(fallback.emoji)
+                    else if (fallback.emoji !in badges) badges.add(fallback.emoji)
                     continue
                 }
             }

@@ -1,5 +1,6 @@
 package com.smshive.app.telephony
 
+import com.smshive.app.data.model.SmsReactions
 import android.Manifest
 import android.app.PendingIntent
 import android.content.ContentValues
@@ -180,7 +181,7 @@ class SmsRepository(
                         threadId = threadId,
                         address = address.ifBlank { "לא ידוע" },
                         contactName = contactName,
-                        snippet = body,
+                        snippet = SmsReactions.preview(body),
                         timestamp = date,
                         unreadCount = 0,
                         subscriptionId = subId,
