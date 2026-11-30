@@ -287,7 +287,6 @@ private fun MisronRoot(
             templates = templates,
             wallpaper = settings.chatWallpaper,
             bubbleAccent = settings.bubbleAccent,
-            rcsEnabled = settings.rcsEnabled,
             onBack = {
                 vm.closeActiveThread()
                 currentScreen = Screen.INBOX
@@ -303,8 +302,8 @@ private fun MisronRoot(
                     }
                 }
             },
-            onSendAttachment = { addr, body, mediaUri, mimeType, subId ->
-                vm.sendRichAttachment(addr, body, mediaUri, mimeType, subId) { newThreadId ->
+            onSendAttachment = { addr, body, mediaUri, _, subId ->
+                vm.sendRichAttachment(addr, body, mediaUri, subId) { newThreadId ->
                     if (activeThreadId == 0L || activeThreadId == -1L) {
                         if (newThreadId != 0L) {
                             activeThreadId = newThreadId
@@ -367,7 +366,6 @@ private fun MisronRoot(
             onOpenHive = { currentScreen = Screen.HIVE },
             onOpenProtocols = { currentScreen = Screen.PROTOCOLS },
             onThemeChange = vm::setThemeMode,
-            onRcsChange = vm::setRcsEnabled,
             onOtpChange = vm::setOtpSettings,
             onSpamShieldChange = vm::setSpamShield,
             onAddSpamRule = { pattern, isSender ->

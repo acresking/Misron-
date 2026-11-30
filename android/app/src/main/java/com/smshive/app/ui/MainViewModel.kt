@@ -303,13 +303,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         address: String,
         body: String,
         mediaUri: String?,
-        mediaMimeType: String?,
         subscriptionId: Int,
         onSent: (Long) -> Unit = {}
     ) {
         viewModelScope.launch {
-            val isRcs = settings.value.rcsEnabled
-            val res = smsRepo.sendRichAttachment(address, body, mediaUri, mediaMimeType, subscriptionId, isRcs)
+            val res = smsRepo.sendRichAttachment(address, body, mediaUri, subscriptionId)
             res.onSuccess { threadId ->
                 if (threadId > 0) openThread(threadId)
                 refreshAll()
@@ -322,10 +320,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setChatAppearance(wallpaper: ChatWallpaper, accent: BubbleAccent) {
         viewModelScope.launch { prefs.setChatAppearance(wallpaper, accent) }
-    }
-
-    fun setRcsEnabled(enabled: Boolean) {
-        viewModelScope.launch { prefs.setRcsEnabled(enabled) }
     }
 
     fun setUserProfile(name: String, avatarEmoji: String, photoUri: String) {
@@ -343,7 +337,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 body = body,
                 timestamp = System.currentTimeMillis(),
                 isIncoming = false,
-                status = com.smshive.app.data.model.MessageStatus.SENT,
+                status = com.smshive.app.data.model.MessageStatus.SENDING,
                 subscriptionId = subscriptionId
             )
             _currentMessages.value = _currentMessages.value + optimisticMsg
@@ -363,6 +357,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshAll()
                 onSent(threadId)
             }.onFailure { err ->
+                _currentMessages.value = _currentMessages.value.filterNot { it.id == optimisticId }
                 Toast.makeText(app, "שגיאה בשליחה: ${err.message}", Toast.LENGTH_SHORT).show()
             }
         }

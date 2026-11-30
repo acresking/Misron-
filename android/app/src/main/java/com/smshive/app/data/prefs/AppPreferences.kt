@@ -28,7 +28,6 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val chatWallpaper: ChatWallpaper = ChatWallpaper.DEFAULT,
     val bubbleAccent: BubbleAccent = BubbleAccent.GOOGLE_BLUE,
-    val rcsEnabled: Boolean = true,
     val userName: String = "",
     val userAvatarEmoji: String = "😎",
     val userPhotoUri: String = "",
@@ -55,7 +54,6 @@ class AppPreferences(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val CHAT_WALLPAPER = stringPreferencesKey("chat_wallpaper")
         val BUBBLE_ACCENT = stringPreferencesKey("bubble_accent")
-        val RCS_ENABLED = booleanPreferencesKey("rcs_enabled")
         val USER_NAME = stringPreferencesKey("user_name")
         val USER_AVATAR_EMOJI = stringPreferencesKey("user_avatar_emoji")
         val USER_PHOTO_URI = stringPreferencesKey("user_photo_uri")
@@ -92,7 +90,6 @@ class AppPreferences(private val context: Context) {
             themeMode = theme,
             chatWallpaper = wallpaper,
             bubbleAccent = accent,
-            rcsEnabled = prefs[Keys.RCS_ENABLED] ?: true,
             userName = prefs[Keys.USER_NAME] ?: "",
             userAvatarEmoji = prefs[Keys.USER_AVATAR_EMOJI] ?: "😎",
             userPhotoUri = prefs[Keys.USER_PHOTO_URI] ?: "",
@@ -138,10 +135,6 @@ class AppPreferences(private val context: Context) {
             it[Keys.CHAT_WALLPAPER] = wallpaper.name
             it[Keys.BUBBLE_ACCENT] = accent.name
         }
-    }
-
-    suspend fun setRcsEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.RCS_ENABLED] = enabled }
     }
 
     suspend fun setUserProfile(name: String, avatarEmoji: String, photoUri: String) {

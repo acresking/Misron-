@@ -193,9 +193,16 @@ fun ProtocolsScreen(
             // Protocol Status Cards
             ProtocolStatusCard(
                 icon = Icons.Default.CellTower,
-                title = "EMS (Enhanced Messaging Service)",
-                status = "פעיל מובנה",
-                desc = "תמיכה בהודעות ארוכות מרובות חלקים, טקסט מעוצב ואימוג'ים מעל רשת SMS."
+                title = "SMS / MMS",
+                status = "שליחה וקבלה ב-SMS",
+                desc = "אפשר לשלוח טקסט ותגובות טקסט גם לאייפון. Misron מציגה MMS שכבר נמצא במאגר המערכת."
+            )
+
+            ProtocolStatusCard(
+                icon = Icons.Default.CellTower,
+                title = "RCS",
+                status = "טרם זמין ב-Misron",
+                desc = "נדרש חיבור לשירות RCS תואם. זמינות RCS באייפון תלויה גם במפעיל הסלולרי."
             )
 
             ProtocolStatusCard(
@@ -221,8 +228,8 @@ fun ProtocolsScreen(
             ProtocolStatusCard(
                 icon = Icons.Default.Security,
                 title = "XMPP / Signal / iMessage",
-                status = "נתמך דרך גשר שרת (Bridge)",
-                desc = "XMPP, Signal ו-iMessage (Apple סגורה לאפל בלבד) דורשים שרת גשר חיצוני כדי לסנכרן הודעות עם אנדרואיד.",
+                status = "טרם משולב ב-Misron",
+                desc = "Hive מסנכרן הודעות עם שרת שהוגדר באפליקציה. iMessage זמין בין מכשירי Apple.",
                 actionLabel = "הגדר גשר שרת (Hive)",
                 onAction = onOpenHive
             )

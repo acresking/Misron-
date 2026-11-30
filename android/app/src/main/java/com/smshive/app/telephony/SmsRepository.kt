@@ -774,37 +774,12 @@ class SmsRepository(
         address: String,
         body: String,
         mediaUri: String?,
-        mediaMimeType: String?,
-        subscriptionId: Int = SubscriptionManager.getDefaultSmsSubscriptionId(),
-        isRcs: Boolean = false
-    ): Result<Long> = withContext(Dispatchers.IO) {
-        runCatching {
-            val threadId = getOrCreateThreadId(address)
-            val now = System.currentTimeMillis()
-            db.localMessageDao().insert(
-                LocalMessageEntity(
-                    threadId = threadId,
-                    address = address,
-                    body = body,
-                    timestamp = now,
-                    subscriptionId = subscriptionId,
-                    mediaUri = mediaUri,
-                    mediaMimeType = mediaMimeType,
-                    isRcs = isRcs
-                )
-            )
-            if (body.isNotBlank() && hasSmsPermissions()) {
-                val smsManager = getSmsManager(
-                    if (subscriptionId > 0) subscriptionId else SubscriptionManager.getDefaultSmsSubscriptionId()
-                )
-                runCatching {
-                    val parts = smsManager.divideMessage(body)
-                    if (parts.size <= 1) smsManager.sendTextMessage(address, null, body, null, null)
-                    else smsManager.sendMultipartTextMessage(address, null, parts, null, null)
-                }
-            }
-            threadId
+        subscriptionId: Int = SubscriptionManager.getDefaultSmsSubscriptionId()
+    ): Result<Long> {
+        if (mediaUri != null) {
+            return Result.failure(UnsupportedOperationException("שליחת קבצים ב-MMS עדיין אינה זמינה"))
         }
+        return sendSms(address, body, subscriptionId)
     }
 
     private fun getSmsManager(subscriptionId: Int): SmsManager {
