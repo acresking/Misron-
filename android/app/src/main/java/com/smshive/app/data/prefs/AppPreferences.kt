@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -140,6 +141,20 @@ class AppPreferences(private val context: Context) {
         context.dataStore.edit {
             it[stringPreferencesKey("chat_wallpaper_$threadId")] = wallpaper.name
             it[stringPreferencesKey("bubble_accent_$threadId")] = accent.name
+        }
+    }
+
+    fun starredMessages(threadId: Long): Flow<Set<Long>> = context.dataStore.data.map { prefs ->
+        prefs[stringSetPreferencesKey("starred_messages_$threadId")].orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+    }
+
+    suspend fun toggleStarredMessage(threadId: Long, messageId: Long) {
+        val key = stringSetPreferencesKey("starred_messages_$threadId")
+        val value = messageId.toString()
+        context.dataStore.edit { prefs ->
+            val previous = prefs[key].orEmpty()
+            val updated = if (value in previous) previous - value else previous + value
+            if (updated.isEmpty()) prefs.remove(key) else prefs[key] = updated
         }
     }
 

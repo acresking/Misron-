@@ -281,6 +281,7 @@ private fun MisronRoot(
             val thread = threads.firstOrNull { it.threadId == activeThreadId }
             val group = activeAddress.contains(',')
             val appearance by remember(activeThreadId) { vm.chatAppearance(activeThreadId) }.collectAsState(initial = null)
+            val starredMessages by remember(activeThreadId) { vm.starredMessages(activeThreadId) }.collectAsState(initial = emptySet())
             ChatScreen(
                 title = activeTitle,
                 address = activeAddress,
@@ -297,7 +298,7 @@ private fun MisronRoot(
                 },
                 onSend = { addr, body, subId ->
                     if (group) {
-                        vm.sendGroupSms(activeAddress.split(','), activeTitle, body, subId)
+                        vm.sendGroupSms(activeAddress.split(','), activeTitle, body, subId, useMms = activeThreadId > 0)
                     } else vm.sendSms(addr, body, subId) { newThreadId ->
                         if (activeThreadId == 0L || activeThreadId == -1L) {
                             if (newThreadId != 0L) {
@@ -331,6 +332,9 @@ private fun MisronRoot(
                 onMuteNotifications = thread?.let { summary -> { muted -> vm.setThreadMuted(summary, muted) } },
                 onNewGroup = { showNewGroupDialog = true },
                 isGroup = group,
+                isMmsGroup = group && activeThreadId > 0,
+                starredMessages = starredMessages,
+                onToggleStar = { messageId -> vm.toggleStarredMessage(activeThreadId, messageId) },
                 onArchive = thread?.let { item -> { vm.toggleArchive(item) } },
                 onBlock = thread?.let { item -> { vm.toggleBlock(item) } },
                 isArchived = thread?.isArchived == true,
@@ -402,9 +406,9 @@ private fun MisronRoot(
         NewGroupDialog(
             contacts = contacts,
             onDismiss = { showNewGroupDialog = false },
-            onCreateGroup = { members, groupName, firstMsg ->
+            onCreateGroup = { members, groupName, firstMsg, useMms ->
                 showNewGroupDialog = false
-                vm.sendGroupSms(members, groupName, firstMsg, -1) { gid, title ->
+                vm.sendGroupSms(members, groupName, firstMsg, -1, useMms) { gid, title ->
                     activeThreadId = gid
                     activeAddress = members.joinToString(",")
                     activeTitle = title
@@ -419,12 +423,13 @@ private fun MisronRoot(
 private fun NewGroupDialog(
     contacts: List<com.smshive.app.data.model.DeviceContact>,
     onDismiss: () -> Unit,
-    onCreateGroup: (members: List<String>, groupName: String, firstMsg: String) -> Unit
+    onCreateGroup: (members: List<String>, groupName: String, firstMsg: String, useMms: Boolean) -> Unit
 ) {
     var groupName by remember { mutableStateOf("") }
     var firstMsg by remember { mutableStateOf("") }
     var selectedNumbers by remember { mutableStateOf(setOf<String>()) }
     var query by remember { mutableStateOf("") }
+    var useMms by remember { mutableStateOf(true) }
     val shownContacts = remember(contacts, query) {
         contacts.filter { it.name.contains(query, true) || it.phoneNumber.contains(query) }
     }
@@ -453,7 +458,15 @@ private fun NewGroupDialog(
                     label = { androidx.compose.material3.Text("חיפוש משתתפים") },
                     singleLine = true
                 )
-                androidx.compose.material3.Text("${selectedNumbers.size} משתתפים • כל משתתף יקבל SMS נפרד")
+                androidx.compose.foundation.layout.Row(
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                ) {
+                    androidx.compose.material3.Switch(checked = useMms, onCheckedChange = { useMms = it })
+                    androidx.compose.material3.Text(
+                        if (useMms) "  שיחת MMS קבוצתית" else "  SMS נפרד לכל משתתף"
+                    )
+                }
+                androidx.compose.material3.Text("${selectedNumbers.size} משתתפים")
                 androidx.compose.foundation.lazy.LazyColumn(
                     modifier = androidx.compose.ui.Modifier
                         .fillMaxWidth()
@@ -488,7 +501,7 @@ private fun NewGroupDialog(
         confirmButton = {
             androidx.compose.material3.Button(
                 enabled = selectedNumbers.size >= 2 && firstMsg.isNotBlank(),
-                onClick = { onCreateGroup(selectedNumbers.toList(), groupName.trim(), firstMsg.trim()) }
+                onClick = { onCreateGroup(selectedNumbers.toList(), groupName.trim(), firstMsg.trim(), useMms) }
             ) { androidx.compose.material3.Text("צור ושלח") }
         },
         dismissButton = {

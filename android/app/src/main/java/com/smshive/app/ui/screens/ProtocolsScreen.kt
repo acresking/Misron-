@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import com.smshive.app.telephony.RcsHandoff
 import android.widget.Toast
 import androidx.compose.material.icons.filled.Bluetooth
 import android.telephony.TelephonyManager
@@ -200,11 +201,18 @@ fun ProtocolsScreen(
                 desc = "אפשר לשלוח טקסט, תגובות טקסט ומדיה גם לאייפון כשהמפעיל תומך בכך."
             )
 
+            val messagingApp = remember(context) { RcsHandoff.messagingAppIntent(context) }
             ProtocolStatusCard(
                 icon = Icons.Default.CellTower,
                 title = "RCS",
-                status = "טרם זמין ב-Misron",
-                desc = "נדרש חיבור לשירות RCS תואם. זמינות RCS באייפון תלויה גם במפעיל הסלולרי."
+                status = if (messagingApp != null) "פתיחה באפליקציית הודעות תואמת" else "נדרשת אפליקציית RCS",
+                desc = "השליחה מתבצעת באפליקציה החיצונית לפי מצב ה-RCS שלה ותמיכת המפעיל והנמען.",
+                actionLabel = if (messagingApp != null) "פתח אפליקציית הודעות" else null,
+                onAction = {
+                    runCatching { messagingApp?.let(context::startActivity) }.onFailure {
+                        Toast.makeText(context, "לא ניתן לפתוח את אפליקציית ההודעות", Toast.LENGTH_SHORT).show()
+                    }
+                }
             )
 
             ProtocolStatusCard(

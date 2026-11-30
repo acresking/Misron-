@@ -315,10 +315,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         groupTitle: String,
         body: String,
         subscriptionId: Int,
+        useMms: Boolean = false,
         onSent: (Long, String) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
-            val res = smsRepo.sendGroupSms(addresses, groupTitle, body, subscriptionId)
+            val res = if (useMms) smsRepo.sendGroupMms(addresses, groupTitle, body, subscriptionId)
+                else smsRepo.sendGroupSms(addresses, groupTitle, body, subscriptionId)
             res.onSuccess { gid ->
                 openThread(gid, addresses.joinToString(","))
                 refreshAll()
@@ -346,6 +348,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 Toast.makeText(app, "שגיאה בשליחה: ${err.message}", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    fun starredMessages(threadId: Long) = prefs.starredMessages(threadId).withReadRecovery()
+
+    fun toggleStarredMessage(threadId: Long, messageId: Long) {
+        viewModelScope.launch { prefs.toggleStarredMessage(threadId, messageId) }
     }
 
     fun chatAppearance(threadId: Long) = prefs.chatAppearance(threadId).withReadRecovery()

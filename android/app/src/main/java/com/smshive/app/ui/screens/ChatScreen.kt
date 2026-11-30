@@ -8,6 +8,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import android.content.Intent
+import com.smshive.app.telephony.RcsHandoff
 import android.telephony.SmsMessage
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
@@ -92,6 +93,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -163,6 +166,9 @@ fun ChatScreen(
     onMuteNotifications: ((Boolean) -> Unit)?,
     onNewGroup: () -> Unit,
     isGroup: Boolean,
+    isMmsGroup: Boolean,
+    starredMessages: Set<Long>,
+    onToggleStar: (Long) -> Unit,
     onArchive: (() -> Unit)?,
     onBlock: (() -> Unit)?,
     isArchived: Boolean,
@@ -331,7 +337,7 @@ fun ChatScreen(
                             Text(
                                 text = buildString {
                                     if (isGroup) {
-                                        append("${address.split(',').size} משתתפים")
+                                        append("${address.split(',').size} משתתפים • ${if (isMmsGroup) "MMS" else "SMS"}")
                                     } else {
                                         if (headerAddr.isNotBlank() && headerTitle != headerAddr) append("$headerAddr • ")
                                         append("SMS / MMS")
@@ -526,6 +532,13 @@ fun ChatScreen(
                             outgoingColor = outgoingBubbleColor,
                             onCopyOtp = onCopyOtp,
                             onCopyMessage = onCopyMessage,
+                            starred = msg.id in starredMessages,
+                            onToggleStar = { onToggleStar(msg.id) },
+                            onReply = {
+                                val quote = msg.body.trim().lineSequence().firstOrNull().orEmpty().take(140)
+                                val text = listOf("> $quote", editor.text).joinToString("\n")
+                                editor = TextFieldValue(text, TextRange(text.length))
+                            },
                             onDeleteMessage = { onDeleteMessage(msg.id) }
                         )
                     }
@@ -583,7 +596,7 @@ fun ChatScreen(
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        if (!isGroup) IconButton(onClick = { showAttachSheet = true }) {
+                        if (!isGroup || isMmsGroup) IconButton(onClick = { showAttachSheet = true }) {
                             Icon(
                                 Icons.Default.Add,
                                 contentDescription = "הוסף מדיה או מיקום",
@@ -752,7 +765,7 @@ fun ChatScreen(
                         showAttachSheet = false
                         showTemplatesSheet = true
                     }
-                    AttachGridItem(Icons.Default.Schedule, "תזמון") {
+                    if (!isGroup) AttachGridItem(Icons.Default.Schedule, "תזמון") {
                         showAttachSheet = false
                         if (draft.isNotBlank() && targetAddress.isNotBlank()) {
                             showScheduleDialog = true
@@ -810,7 +823,10 @@ fun ChatScreen(
             messages.asReversed().filter { !it.isSpam && it.mediaUri != null }
                 .distinctBy { it.mediaUri }
         }
-        var showMedia by remember { mutableStateOf(false) }
+        var detailsTab by remember { mutableIntStateOf(0) }
+        val starred = remember(messages, starredMessages) {
+            messages.asReversed().filter { it.id in starredMessages }
+        }
         ModalBottomSheet(onDismissRequest = { showChatDetails = false }) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
@@ -848,12 +864,39 @@ fun ChatScreen(
                         Switch(checked = notificationsMuted, onCheckedChange = onMuteNotifications)
                     }
                 }
+                if (!isGroup && !isBlocked && RcsHandoff.composeIntent(context, address, "") != null) {
+                    TextButton(onClick = {
+                        val intent = RcsHandoff.composeIntent(context, address, draft)
+                        runCatching { intent?.let(context::startActivity) }.onFailure {
+                            Toast.makeText(context, "לא ניתן לפתוח את אפליקציית ההודעות", Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("פתח באפליקציית RCS") }
+                }
                 HorizontalDivider()
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = !showMedia, onClick = { showMedia = false }, label = { Text("קישורים (${links.size})") })
-                    FilterChip(selected = showMedia, onClick = { showMedia = true }, label = { Text("מדיה (${sharedMedia.size})") })
+                    FilterChip(selected = detailsTab == 0, onClick = { detailsTab = 0 }, label = { Text("קישורים") })
+                    FilterChip(selected = detailsTab == 1, onClick = { detailsTab = 1 }, label = { Text("מדיה") })
+                    FilterChip(selected = detailsTab == 2, onClick = { detailsTab = 2 }, label = { Text("מסומנות") })
                 }
-                if (showMedia) {
+                if (detailsTab == 2) {
+                    if (starred.isEmpty()) Text("אין הודעות מסומנות")
+                    else LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                        itemsIndexed(starred, key = { index, message -> "${message.id}_$index" }) { _, message ->
+                            DropdownMenuItem(
+                                text = { Text(message.body.ifBlank { mediaLabel(message.mediaMimeType) }, maxLines = 3) },
+                                trailingIcon = {
+                                    IconButton(onClick = { onToggleStar(message.id) }) {
+                                        Icon(Icons.Default.Star, contentDescription = "הסר סימון")
+                                    }
+                                },
+                                onClick = {
+                                    if (message.mediaUri != null) openMessageMedia(context, message)
+                                    else onCopyMessage(message.body)
+                                }
+                            )
+                        }
+                    }
+                } else if (detailsTab == 1) {
                     if (sharedMedia.isEmpty()) {
                         Text("אין מדיה להצגה", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
@@ -1104,6 +1147,9 @@ private fun MessageBubble(
     outgoingColor: Color,
     onCopyOtp: (String) -> Unit,
     onCopyMessage: (String) -> Unit,
+    onReply: () -> Unit,
+    starred: Boolean,
+    onToggleStar: () -> Unit,
     onDeleteMessage: () -> Unit
 ) {
     val isOutgoing = !msg.isIncoming
@@ -1384,6 +1430,17 @@ private fun MessageBubble(
                         }
                     }
                     HorizontalDivider()
+                }
+                DropdownMenuItem(
+                    text = { Text(if (starred) "הסר סימון" else "סמן בכוכב") },
+                    leadingIcon = { Icon(if (starred) Icons.Default.Star else Icons.Default.StarBorder, contentDescription = null) },
+                    onClick = { showBubbleMenu = false; onToggleStar() }
+                )
+                if (msg.body.isNotBlank()) {
+                    DropdownMenuItem(
+                        text = { Text("השב בציטוט") },
+                        onClick = { showBubbleMenu = false; onReply() }
+                    )
                 }
                 DropdownMenuItem(
                     text = { Text("העתק הודעה") },

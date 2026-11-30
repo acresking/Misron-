@@ -248,7 +248,8 @@ class SmsRepository(
 
                     val existing = threads[tid]
                     if (existing == null || dateMs > existing.timestamp) {
-                        val addr = readMmsAddress(mmsId).ifBlank { existing?.address ?: "MMS" }
+                        val addr = meta?.groupMembers?.takeIf { meta.isGroup && it.isNotBlank() }
+                            ?: readMmsAddress(mmsId).ifBlank { existing?.address ?: "MMS" }
                         val (mmsText, mediaUri, _) = readMmsParts(mmsId)
                         val snippet = mmsText.ifBlank { if (mediaUri != null) "📎 הודעת מולטימדיה" else "הודעת MMS" }
                         val contactName = contactsMap[normalizePhoneKey(addr)]?.first ?: existing?.contactName
@@ -820,9 +821,29 @@ class SmsRepository(
                 } else {
                     SubscriptionManager.getDefaultSmsSubscriptionId()
                 }
-                MmsTransport(context).send(getSmsManager(effectiveSubId), effectiveSubId, address, body, Uri.parse(mediaUri))
+                enqueueMms(address.split(','), "", body, Uri.parse(mediaUri), effectiveSubId)
             }
         }
+    }
+
+    suspend fun sendGroupMms(addresses: List<String>, title: String, body: String, subId: Int): Result<Long> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val effectiveSubId = if (SubscriptionManager.isValidSubscriptionId(subId)) subId
+                    else SubscriptionManager.getDefaultSmsSubscriptionId()
+                enqueueMms(addresses, title, body, null, effectiveSubId)
+            }
+        }
+
+    private suspend fun enqueueMms(addresses: List<String>, title: String, body: String, media: Uri?, subId: Int): Long {
+        require(isDefaultSmsApp()) { "יש להגדיר את Misron כברירת המחדל להודעות כדי לשלוח MMS" }
+        val recipients = addresses.map { requireNotNull(MmsTransport.mmsPhoneNumber(it)) { "מספר טלפון לא תקין" } }.distinct()
+        if (addresses.size > 1) {
+            require(recipients.size > 1) { "יש לבחור לפחות שני מספרי טלפון שונים" }
+            val groupId = Telephony.Threads.getOrCreateThreadId(context, recipients.toSet())
+            MmsTransport.storeGroup(context.applicationContext as com.smshive.app.SmsHiveApp, groupId, recipients, title)
+        }
+        return MmsTransport(context).send(getSmsManager(subId), subId, recipients, body, media)
     }
 
     private fun getSmsManager(subscriptionId: Int): SmsManager {

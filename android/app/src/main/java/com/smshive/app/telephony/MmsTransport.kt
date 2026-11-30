@@ -11,7 +11,10 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.Telephony
 import android.telephony.SmsManager
+import android.telephony.PhoneNumberUtils
+import android.telephony.TelephonyManager
 import android.telephony.SubscriptionManager
+import com.smshive.app.data.db.ThreadMetaEntity
 import androidx.core.content.FileProvider
 import com.google.android.mms.pdu_alt.BoundedPduParser
 import com.google.android.mms.pdu_alt.NotificationInd
@@ -33,22 +36,37 @@ import java.io.InputStream
 internal class MmsTransport(private val context: Context) {
     private val resolver get() = context.contentResolver
 
-    fun send(manager: SmsManager, subscriptionId: Int, address: String, caption: String, attachment: Uri): Long {
-        val recipient = address.filterNot { it.isWhitespace() || it in "()-" }
-        require(recipient.matches(Regex("\\+?[0-9]+"))) { "יש לבחור מספר טלפון לשלב שליחת MMS" }
+    fun send(
+        manager: SmsManager,
+        subscriptionId: Int,
+        addresses: List<String>,
+        caption: String,
+        attachment: Uri?
+    ): Long {
+        val recipients = addresses.map {
+            requireNotNull(mmsPhoneNumber(it)) { "יש לבחור מספרי טלפון תקינים ל-MMS" }
+        }.distinct()
+        require(recipients.isNotEmpty() && (attachment != null || caption.isNotBlank()))
         val config = manager.carrierConfigValues
         require(config.getBoolean(SmsManager.MMS_CONFIG_MMS_ENABLED, true)) { "המפעיל הסלולרי לא מאפשר MMS ב-SIM הזה" }
-        val limit = config.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, 300_000).coerceIn(1, 10_000_000)
-        val (mime, data) = loadMedia(attachment, limit)
-        val extension = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
-        val filename = "media.${extension ?: "bin"}"
-        val body = PduBody().apply {
-            addPart(makePart("application/smil", "presentation.smil", smil(mime, filename, caption.isNotBlank())))
-            addPart(makePart(mime, filename, data))
-            if (caption.isNotBlank()) addPart(makePart("text/plain", "caption.txt", caption.toByteArray(Charsets.UTF_8)))
+        if (recipients.size > 1) {
+            require(config.getBoolean(SmsManager.MMS_CONFIG_GROUP_MMS_ENABLED, true)) { "המפעיל לא מאפשר MMS קבוצתי ב-SIM הזה" }
+            require(recipients.size <= config.getInt(SmsManager.MMS_CONFIG_RECIPIENT_LIMIT, 20).coerceAtLeast(2)) {
+                "מספר המשתתפים חורג ממגבלת המפעיל"
+            }
         }
+        val limit = config.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE, 300_000).coerceIn(1, 10_000_000)
+        val body = PduBody()
+        if (attachment != null) {
+            val (mime, data) = loadMedia(attachment, limit)
+            val extension = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+            val filename = "media.${extension ?: "bin"}"
+            body.addPart(makePart("application/smil", "presentation.smil", smil(mime, filename, caption.isNotBlank())))
+            body.addPart(makePart(mime, filename, data))
+        }
+        if (caption.isNotBlank()) body.addPart(makePart("text/plain", "caption.txt", caption.toByteArray(Charsets.UTF_8)))
         val request = SendReq().apply {
-            setTo(arrayOf(EncodedStringValue(recipient)))
+            setTo(recipients.map { EncodedStringValue(it) }.toTypedArray())
             setBody(body)
             setDate(System.currentTimeMillis() / 1000)
         }
@@ -79,7 +97,7 @@ internal class MmsTransport(private val context: Context) {
             // The framework supplies the carrier's M-Send.conf bytes in the result intent.
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
             val pending = PendingIntent.getBroadcast(context, 0, callback, flags)
-            val threadId = Telephony.Threads.getOrCreateThreadId(context, recipient)
+            val threadId = Telephony.Threads.getOrCreateThreadId(context, recipients.toSet())
             manager.sendMultimediaMessage(context, contentUri, null, null, pending)
             return threadId
         } catch (error: Exception) {
@@ -134,6 +152,15 @@ internal class MmsTransport(private val context: Context) {
         val sender = message.from?.string?.takeIf { it.isNotBlank() } ?: return
         if (message.date <= 0) message.date = System.currentTimeMillis() / 1000
 
+        val members = incomingGroupMembers(message, sender, subscriptionId)
+        val groupId = members.takeIf { it.size > 1 }?.let {
+            Telephony.Threads.getOrCreateThreadId(context, it.toSet())
+        }
+        val app = context.applicationContext as SmsHiveApp
+        if (groupId != null) {
+            storeGroup(app, groupId, members, "")
+        }
+
         val stored = synchronized(persistLock) {
             if (alreadyDownloaded(message, location, subscriptionId)) return
             PduPersister.getPduPersister(context).persist(
@@ -142,6 +169,7 @@ internal class MmsTransport(private val context: Context) {
                 resolver.update(uri, ContentValues().apply {
                     put(Telephony.Mms.READ, 0)
                     put(Telephony.Mms.SEEN, 0)
+                    if (groupId != null) put(Telephony.Mms.THREAD_ID, groupId)
                     if (!location.isNullOrBlank()) put(Telephony.Mms.CONTENT_LOCATION, location)
                 }, null, null)
             }
@@ -149,7 +177,6 @@ internal class MmsTransport(private val context: Context) {
         val canonical = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, ContentUris.parseId(stored))
         val threadId = resolver.query(canonical, arrayOf(Telephony.Mms.THREAD_ID), null, null, null)
             ?.use { if (it.moveToFirst()) it.getLong(0) else -1L } ?: -1L
-        val app = context.applicationContext as SmsHiveApp
         val meta = app.db.threadMetaDao().getById(threadId)
         if (meta?.isBlocked != true && meta?.isMuted != true && meta?.isSpam != true) {
             NotificationHelper.showIncomingMessage(
@@ -157,6 +184,28 @@ internal class MmsTransport(private val context: Context) {
                 "התקבלה הודעת מולטימדיה", null, meta?.isVaulted == true
             )
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun incomingGroupMembers(message: RetrieveConf, sender: String, subId: Int): List<String> {
+        val localNumber = runCatching {
+            val id = if (SubscriptionManager.isValidSubscriptionId(subId)) subId else SubscriptionManager.getDefaultSmsSubscriptionId()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.getSystemService(SubscriptionManager::class.java).getPhoneNumber(id)
+            } else {
+                context.getSystemService(TelephonyManager::class.java).createForSubscriptionId(id).line1Number.orEmpty()
+            }
+        }.getOrDefault("").takeIf { mmsPhoneNumber(it) != null } ?: return emptyList()
+        val destination = (message.to.orEmpty().asList() + message.cc.orEmpty().asList())
+            .mapNotNull { mmsPhoneNumber(it.string) }
+        if (destination.none { PhoneNumberUtils.compare(it, localNumber) }) return emptyList()
+        val members = mutableListOf<String>()
+        for (member in (listOfNotNull(mmsPhoneNumber(sender)) + destination)) {
+            if (!PhoneNumberUtils.compare(member, localNumber) && members.none { PhoneNumberUtils.compare(it, member) }) {
+                members.add(member)
+            }
+        }
+        return members.sorted()
     }
 
     private fun alreadyDownloaded(message: RetrieveConf, location: String?, subscriptionId: Int): Boolean {
@@ -254,6 +303,23 @@ internal class MmsTransport(private val context: Context) {
         }
 
     companion object {
+        fun mmsPhoneNumber(address: String): String? =
+            address.substringBefore("/TYPE=").filterNot { it.isWhitespace() || it in "()-" }
+                .takeIf { it.matches(Regex("\\+?[0-9]+")) }
+
+        suspend fun storeGroup(app: SmsHiveApp, threadId: Long, members: List<String>, title: String) {
+            val dao = app.db.threadMetaDao()
+            val previous = dao.getById(threadId)
+            if (previous?.isGroup == true) return
+            val groupAddress = members.joinToString(",")
+            dao.upsert((previous ?: ThreadMetaEntity(threadId, groupAddress)).copy(
+                address = groupAddress,
+                isGroup = true,
+                groupTitle = title.ifBlank { "קבוצה (${members.size})" },
+                groupMembers = groupAddress
+            ))
+        }
+
         private const val MAX_DOWNLOAD_BYTES = 10_000_000
         private val persistLock = Any()
 
