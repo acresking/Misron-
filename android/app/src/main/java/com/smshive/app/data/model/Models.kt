@@ -54,6 +54,7 @@ data class ChatMessage(
     val detectedOtp: String? = null,
     val isSpam: Boolean = false,
     val spamReason: String? = null,
+    val mmsProviderId: Long? = null,
     val syncState: SyncState = SyncState.LOCAL_ONLY
 )
 

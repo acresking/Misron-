@@ -122,6 +122,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 smsObserver
             )
         }
+        runCatching {
+            app.contentResolver.registerContentObserver(Telephony.Mms.CONTENT_URI, true, smsObserver)
+        }
         refreshAll()
     }
 
@@ -196,7 +199,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteMessage(messageId: Long, threadId: Long) {
         viewModelScope.launch {
-            smsRepo.deleteMessage(messageId)
+            val mmsProviderId = _currentMessages.value.firstOrNull { it.id == messageId }?.mmsProviderId
+            smsRepo.deleteMessage(messageId, mmsProviderId)
             openThread(threadId)
             refreshAll()
         }

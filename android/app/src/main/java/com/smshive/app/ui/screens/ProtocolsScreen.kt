@@ -194,8 +194,8 @@ fun ProtocolsScreen(
             ProtocolStatusCard(
                 icon = Icons.Default.CellTower,
                 title = "SMS / MMS",
-                status = "שליחה וקבלה ב-SMS",
-                desc = "אפשר לשלוח טקסט ותגובות טקסט גם לאייפון. Misron מציגה MMS שכבר נמצא במאגר המערכת."
+                status = "שליחה וקבלה ב-SMS וב-MMS",
+                desc = "אפשר לשלוח טקסט, תגובות טקסט ומדיה גם לאייפון כשהמפעיל תומך בכך."
             )
 
             ProtocolStatusCard(

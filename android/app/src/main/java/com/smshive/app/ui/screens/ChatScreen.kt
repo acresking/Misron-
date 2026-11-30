@@ -2,6 +2,7 @@ package com.smshive.app.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.telephony.SmsMessage
@@ -206,19 +207,19 @@ fun ChatScreen(
     val pickImageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         val dest = targetAddress.trim()
         if (uri != null && dest.isNotEmpty()) {
-            onSendAttachment(dest, "📷 תמונה", uri.toString(), "image/*", selectedSubId)
+            onSendAttachment(dest, draft.trim(), uri.toString(), "image/*", selectedSubId)
         }
     }
     val pickVideoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         val dest = targetAddress.trim()
         if (uri != null && dest.isNotEmpty()) {
-            onSendAttachment(dest, "🎥 סרטון", uri.toString(), "video/*", selectedSubId)
+            onSendAttachment(dest, draft.trim(), uri.toString(), "video/*", selectedSubId)
         }
     }
-    val pickFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+    val pickAudioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         val dest = targetAddress.trim()
         if (uri != null && dest.isNotEmpty()) {
-            onSendAttachment(dest, "📎 קובץ מצורף", uri.toString(), "*/*", selectedSubId)
+            onSendAttachment(dest, draft.trim(), uri.toString(), "audio/*", selectedSubId)
         }
     }
     val audioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -329,7 +330,7 @@ fun ChatScreen(
                             Text(
                                 text = buildString {
                                     if (headerAddr.isNotBlank() && headerTitle != headerAddr) append("$headerAddr • ")
-                                    append("SMS")
+                                    append("SMS / MMS")
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -702,7 +703,7 @@ fun ChatScreen(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("כלים לשיחה", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    "אפשר לשתף מיקום ואנשי קשר כטקסט. שליחת קבצים ב-MMS עדיין אינה זמינה.",
+                    "תמונות, סרטונים ושמע נשלחים ב-MMS לפי מגבלת הגודל של המפעיל.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -715,9 +716,9 @@ fun ChatScreen(
                         showAttachSheet = false
                         pickVideoLauncher.launch("video/*")
                     }
-                    AttachGridItem(Icons.Default.AttachFile, "קובץ") {
+                    AttachGridItem(Icons.Default.Mic, "שמע") {
                         showAttachSheet = false
-                        pickFileLauncher.launch("*/*")
+                        pickAudioLauncher.launch("audio/*")
                     }
                     AttachGridItem(Icons.Default.LocationOn, "מיקום") {
                         showAttachSheet = false
@@ -811,6 +812,11 @@ fun ChatScreen(
                 .distinct()
                 .toList()
         }
+        val sharedMedia = remember(messages) {
+            messages.asReversed().filter { !it.isSpam && it.mediaUri != null }
+                .distinctBy { it.mediaUri }
+        }
+        var showMedia by remember { mutableStateOf(false) }
         ModalBottomSheet(onDismissRequest = { showChatDetails = false }) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
@@ -829,8 +835,25 @@ fun ChatScreen(
                     }
                 }
                 HorizontalDivider()
-                Text("קישורים בשיחה", style = MaterialTheme.typography.titleMedium)
-                if (links.isEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !showMedia, onClick = { showMedia = false }, label = { Text("קישורים (${links.size})") })
+                    FilterChip(selected = showMedia, onClick = { showMedia = true }, label = { Text("מדיה (${sharedMedia.size})") })
+                }
+                if (showMedia) {
+                    if (sharedMedia.isEmpty()) {
+                        Text("אין מדיה להצגה", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                            itemsIndexed(sharedMedia, key = { _, message -> message.mediaUri.orEmpty() }) { _, message ->
+                                TextButton(onClick = { openMessageMedia(context, message) }) {
+                                    Icon(Icons.Default.AttachFile, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(mediaLabel(message.mediaMimeType))
+                                }
+                            }
+                        }
+                    }
+                } else if (links.isEmpty()) {
                     Text("אין קישורים להצגה", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     LazyColumn(Modifier.heightIn(max = 300.dp)) {
@@ -1148,7 +1171,7 @@ private fun MessageBubble(
                 modifier = Modifier
                     .widthIn(max = 315.dp)
                     .combinedClickable(
-                        onClick = {},
+                        onClick = { if (msg.mediaUri != null && !msg.isSpam) openMessageMedia(context, msg) },
                         onLongClick = { showBubbleMenu = true }
                     )
             ) {
@@ -1196,7 +1219,7 @@ private fun MessageBubble(
                                 Icon(Icons.Default.AttachFile, null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    msg.mediaMimeType ?: "קובץ מדיה",
+                                    mediaLabel(msg.mediaMimeType),
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -1386,6 +1409,30 @@ private fun MessageBubble(
                 )
             }
         }
+    }
+}
+
+private fun mediaLabel(mime: String?): String = when (mime?.substringBefore('/')) {
+    "image" -> "תמונה"
+    "video" -> "סרטון"
+    "audio" -> "שמע"
+    else -> "קובץ מדיה"
+}
+
+private fun openMessageMedia(context: Context, message: ChatMessage) {
+    val uri = message.mediaUri?.let(Uri::parse) ?: return
+    if (uri.scheme != "content") {
+        Toast.makeText(context, "הקובץ אינו זמין לפתיחה", Toast.LENGTH_SHORT).show()
+        return
+    }
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, message.mediaMimeType ?: "application/octet-stream")
+            clipData = ClipData.newRawUri("MMS", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+    }.onFailure {
+        Toast.makeText(context, "לא נמצאה אפליקציה לפתיחת המדיה", Toast.LENGTH_SHORT).show()
     }
 }
 

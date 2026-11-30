@@ -449,11 +449,17 @@ class SmsRepository(
                             body = mmsText.ifBlank { if (mediaUri != null) "[הודעת מולטימדיה MMS]" else "[MMS]" },
                             timestamp = timestampMs,
                             isIncoming = isIncoming,
-                            status = if (isIncoming) MessageStatus.RECEIVED else MessageStatus.SENT,
+                            status = when (box) {
+                                Telephony.Mms.MESSAGE_BOX_INBOX -> MessageStatus.RECEIVED
+                                Telephony.Mms.MESSAGE_BOX_FAILED -> MessageStatus.FAILED
+                                Telephony.Mms.MESSAGE_BOX_OUTBOX -> MessageStatus.SENDING
+                                else -> MessageStatus.SENT
+                            },
                             subscriptionId = subId,
                             isMms = true,
                             mediaUri = mediaUri,
-                            mediaMimeType = mimeType
+                            mediaMimeType = mimeType,
+                            mmsProviderId = mmsId
                         )
                     }
                 }
@@ -494,14 +500,16 @@ class SmsRepository(
             context.contentResolver.query(uri, arrayOf("address", "type"), null, null, null)?.use { c ->
                 val idxAddr = c.getColumnIndex("address")
                 val idxType = c.getColumnIndex("type")
+                var recipient = ""
                 while (c.moveToNext()) {
                     val addr = if (idxAddr >= 0) c.getString(idxAddr).orEmpty() else ""
                     val type = if (idxType >= 0) c.getInt(idxType) else 0
-                    if (addr.isNotBlank() && addr != "insert-address-token" && type != 137) {
-                        return@runCatching addr
+                    if (addr.isNotBlank() && addr != "insert-address-token") {
+                        if (type == 137) return@runCatching addr
+                        if (type == 151 && recipient.isEmpty()) recipient = addr
                     }
                 }
-                ""
+                recipient
             } ?: ""
         }.getOrDefault("")
     }
@@ -625,6 +633,17 @@ class SmsRepository(
                     arrayOf(threadId.toString())
                 )
             }
+            runCatching {
+                context.contentResolver.update(
+                    Telephony.Mms.CONTENT_URI,
+                    ContentValues().apply {
+                        put(Telephony.Mms.READ, 1)
+                        put(Telephony.Mms.SEEN, 1)
+                    },
+                    "${Telephony.Mms.THREAD_ID} = ? AND ${Telephony.Mms.READ} != 1",
+                    arrayOf(threadId.toString())
+                )
+            }
         }
     }
 
@@ -637,11 +656,26 @@ class SmsRepository(
                     arrayOf(threadId.toString())
                 )
             }
+            runCatching {
+                context.contentResolver.delete(
+                    Telephony.Mms.CONTENT_URI,
+                    "${Telephony.Mms.THREAD_ID} = ?",
+                    arrayOf(threadId.toString())
+                )
+            }
         }
     }
 
-    suspend fun deleteMessage(messageId: Long) = withContext(Dispatchers.IO) {
-        if (messageId > 0L) {
+    suspend fun deleteMessage(messageId: Long, mmsProviderId: Long? = null) = withContext(Dispatchers.IO) {
+        if (mmsProviderId != null) {
+            runCatching {
+                context.contentResolver.delete(
+                    android.content.ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsProviderId),
+                    null,
+                    null
+                )
+            }
+        } else if (messageId > 0L) {
             runCatching {
                 context.contentResolver.delete(
                     Telephony.Sms.CONTENT_URI,
@@ -776,19 +810,27 @@ class SmsRepository(
         mediaUri: String?,
         subscriptionId: Int = SubscriptionManager.getDefaultSmsSubscriptionId()
     ): Result<Long> {
-        if (mediaUri != null) {
-            return Result.failure(UnsupportedOperationException("שליחת קבצים ב-MMS עדיין אינה זמינה"))
+        if (mediaUri == null) return sendSms(address, body, subscriptionId)
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                require(isDefaultSmsApp()) { "יש להגדיר את Misron כברירת המחדל להודעות כדי לשלוח MMS" }
+                val effectiveSubId = if (SubscriptionManager.isValidSubscriptionId(subscriptionId)) {
+                    subscriptionId
+                } else {
+                    SubscriptionManager.getDefaultSmsSubscriptionId()
+                }
+                MmsTransport(context).send(getSmsManager(effectiveSubId), effectiveSubId, address, body, Uri.parse(mediaUri))
+            }
         }
-        return sendSms(address, body, subscriptionId)
     }
 
     private fun getSmsManager(subscriptionId: Int): SmsManager {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val base = context.getSystemService(SmsManager::class.java)
-            if (subscriptionId > 0) base.createForSubscriptionId(subscriptionId) else base
+            if (SubscriptionManager.isValidSubscriptionId(subscriptionId)) base.createForSubscriptionId(subscriptionId) else base
         } else {
             @Suppress("DEPRECATION")
-            if (subscriptionId > 0) SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+            if (SubscriptionManager.isValidSubscriptionId(subscriptionId)) SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
             else SmsManager.getDefault()
         }
     }

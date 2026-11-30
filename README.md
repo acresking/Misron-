@@ -17,7 +17,7 @@
 | --- | --- |
 | SMS | שליחה וקבלה עם Android ו-iPhone, כולל עברית והודעות מרובות מקטעים |
 | ריאקשנים ב-SMS | לחיצה ארוכה על הודעה נכנסת בשיחה אישית שולחת אימוג׳י עם ציטוט. Misron מצמידה ריאקשנים מזוהים להודעה כאשר יש התאמת טקסט חד-משמעית |
-| MMS | הצגת הודעות שכבר נמצאות במאגר של Android. הורדת MMS חדש ושליחת קבצים עדיין דורשות מימוש |
+| MMS | שליחת תמונות, וידאו ושמע והורדת הודעות MMS באמצעות Android. נדרשים תפקיד אפליקציית ההודעות ותמיכת המפעיל. |
 | RCS | דורש חיבור לשירות RCS. זמינות באייפון תלויה במפעיל ובגרסת iOS |
 | iMessage | שירות של Apple בין מכשירי Apple |
 
@@ -26,3 +26,5 @@
 cd android
 ./gradlew assembleDebug
 ```
+
+MMS uses the Apache-2.0 [android-smsmms library](https://github.com/klinker41/android-smsmms) for PDU composition and provider persistence. Misron also includes an adapted parser with bounded part sizes and nesting.
