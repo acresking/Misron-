@@ -9,6 +9,10 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony
 import android.widget.Toast
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.catch
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.smshive.app.SmsHiveApp
@@ -32,6 +36,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -47,7 +52,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val simRepo = app.simRepository
     private val hiveManager = app.hiveSyncManager
 
-    val settings: StateFlow<AppSettings> = prefs.settings.stateIn(
+    val settings: StateFlow<AppSettings> = prefs.settings.withReadRecovery().stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
         AppSettings()
@@ -56,15 +61,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val hiveState: StateFlow<HiveUiState> = hiveManager.state
 
     val queuedSyncCount: StateFlow<Int> = db.syncQueueDao().observePendingCount()
+        .withReadRecovery()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val templates: StateFlow<List<MessageTemplateEntity>> = db.messageTemplateDao().observeAll()
+        .withReadRecovery()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val scheduledMessages: StateFlow<List<ScheduledMessageEntity>> = db.scheduledMessageDao().observeAll()
+        .withReadRecovery()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val spamRules: StateFlow<List<SpamRuleEntity>> = db.spamRuleDao().observeAll()
+        .withReadRecovery()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _threads = MutableStateFlow<List<ThreadSummary>>(emptyList())
@@ -104,12 +113,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val selectedThreadIds: StateFlow<Set<Long>> = _selectedThreadIds.asStateFlow()
 
     private var activeObservedThreadId: Long = -1L
+    private var activeAddressHint = ""
+    private var inboxRefresh: Job? = null
+    private var chatRefresh: Job? = null
 
     private val smsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             refreshAll()
             if (activeObservedThreadId > 0L) {
-                openThread(activeObservedThreadId)
+                loadThread(activeObservedThreadId, activeAddressHint, markRead = false)
             }
         }
     }
@@ -141,29 +153,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun <T> kotlinx.coroutines.flow.Flow<T>.withReadRecovery() = catch { error ->
+        Log.w("Misron", "Could not read local app data", error)
+    }
+
     fun refreshAll() {
-        viewModelScope.launch {
-            _sims.value = simRepo.getActiveSims()
-            val cfg = prefs.settings.first()
-            if (_threads.value.isEmpty()) {
-                _isLoadingThreads.value = true
-                // Stage 1: Fast initial paint (last 250 messages -> <150ms)
-                _threads.value = smsRepo.loadThreads(
-                    detectOtp = cfg.otpAutoDetect,
-                    spamShieldEnabled = cfg.spamShieldEnabled,
-                    maxRowsToScan = 250
-                )
+        inboxRefresh?.cancel()
+        inboxRefresh = viewModelScope.launch {
+            try {
+                _sims.value = simRepo.getActiveSims()
+                val cfg = prefs.settings.withReadRecovery().firstOrNull() ?: settings.value
+                if (_threads.value.isEmpty()) {
+                    _isLoadingThreads.value = true
+                    _threads.value = smsRepo.loadThreads(cfg.otpAutoDetect, cfg.spamShieldEnabled, 250)
+                    _isLoadingThreads.value = false
+                }
+                _threads.value = smsRepo.loadThreads(cfg.otpAutoDetect, cfg.spamShieldEnabled)
+                if (_contacts.value.isEmpty()) _contacts.value = smsRepo.loadContacts()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("Misron", "Could not refresh the inbox", error)
+            } finally {
                 _isLoadingThreads.value = false
-            }
-            // Stage 2: Full history sync in background
-            _threads.value = smsRepo.loadThreads(
-                detectOtp = cfg.otpAutoDetect,
-                spamShieldEnabled = cfg.spamShieldEnabled,
-                maxRowsToScan = Int.MAX_VALUE
-            )
-            _isLoadingThreads.value = false
-            if (_contacts.value.isEmpty()) {
-                _contacts.value = smsRepo.loadContacts()
             }
         }
     }
@@ -215,22 +227,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openThread(threadId: Long, addressHint: String = "") {
+        if (activeObservedThreadId != threadId) {
+            _currentMessages.value = emptyList()
+            activeAddressHint = addressHint
+        } else if (addressHint.isNotBlank()) {
+            activeAddressHint = addressHint
+        }
         activeObservedThreadId = threadId
-        viewModelScope.launch {
-            val cfg = prefs.settings.first()
-            smsRepo.markThreadRead(threadId)
-            _currentMessages.value = smsRepo.loadMessages(
-                threadId = threadId,
-                addressHint = addressHint,
-                detectOtp = cfg.otpAutoDetect,
-                spamShieldEnabled = cfg.spamShieldEnabled
-            )
-            refreshAll()
+        loadThread(threadId, activeAddressHint, markRead = true)
+    }
+
+    private fun loadThread(threadId: Long, addressHint: String, markRead: Boolean) {
+        chatRefresh?.cancel()
+        chatRefresh = viewModelScope.launch {
+            try {
+                val cfg = prefs.settings.withReadRecovery().firstOrNull() ?: settings.value
+                val messages = smsRepo.loadMessages(threadId, addressHint, cfg.otpAutoDetect, cfg.spamShieldEnabled)
+                if (activeObservedThreadId == threadId) _currentMessages.value = messages
+                if (markRead) smsRepo.markThreadRead(threadId)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("Misron", "Could not refresh the conversation", error)
+            }
         }
     }
 
     fun closeActiveThread() {
         activeObservedThreadId = -1L
+        activeAddressHint = ""
+        chatRefresh?.cancel()
     }
 
     fun toggleSelectThread(threadId: Long) {

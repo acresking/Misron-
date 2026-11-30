@@ -102,7 +102,6 @@ import com.smshive.app.ui.InboxFilter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 
 private val avatarPalettes = listOf(
     listOf(Color(0xFF1A73E8), Color(0xFF4285F4)),
@@ -114,7 +113,7 @@ private val avatarPalettes = listOf(
 )
 
 fun avatarGradientFor(key: String): Brush {
-    val idx = abs(key.hashCode()) % avatarPalettes.size
+    val idx = Math.floorMod(key.hashCode(), avatarPalettes.size)
     return Brush.linearGradient(avatarPalettes[idx])
 }
 

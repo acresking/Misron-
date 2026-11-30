@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.material.icons.filled.Bluetooth
 import android.telephony.TelephonyManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -223,6 +225,24 @@ fun ProtocolsScreen(
                 title = "Satellite Messaging (הודעות לוויין)",
                 status = if (hasSatelliteHardware) "חומרה נתמכת (דרוש מפעיל)" else "לא נתמך במכשיר / API מוגבל למערכת",
                 desc = "שליחת הודעות חירום בלוויין תלויה בתמיכת אנדרואיד 15+, חומרת המודם ואישור מפעיל סלולרי."
+            )
+
+            val beaconLinkIntent = remember(context) {
+                runCatching { context.packageManager.getLaunchIntentForPackage("com.oplus.beaconlink") }.getOrNull()
+            }
+            ProtocolStatusCard(
+                icon = Icons.Default.Bluetooth,
+                title = "BeaconLink / Free Call",
+                status = if (beaconLinkIntent != null) "זמין דרך אפליקציית המכשיר" else "פתיחה דרך הגדרות המכשיר",
+                desc = "שיחות מקומיות במכשירי OnePlus ו-OPPO נתמכים. הפעולה נפתחת מחוץ ל-Misron.",
+                actionLabel = if (beaconLinkIntent != null) "פתח BeaconLink" else "פתח הגדרות רשת",
+                onAction = {
+                    runCatching {
+                        context.startActivity(beaconLinkIntent ?: Intent(Settings.ACTION_WIRELESS_SETTINGS))
+                    }.onFailure {
+                        Toast.makeText(context, "לא ניתן לפתוח את BeaconLink במכשיר הזה", Toast.LENGTH_SHORT).show()
+                    }
+                }
             )
 
             ProtocolStatusCard(

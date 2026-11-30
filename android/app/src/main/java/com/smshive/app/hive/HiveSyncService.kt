@@ -22,7 +22,13 @@ class HiveSyncService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION_ID, buildNotification())
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification())
+        } catch (error: RuntimeException) {
+            android.util.Log.w("Misron", "Could not start foreground sync", error)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val app = application as SmsHiveApp
         app.hiveSyncManager.connectIfEnabled()
         return START_STICKY
