@@ -148,6 +148,15 @@ class AppPreferences(private val context: Context) {
         prefs[stringSetPreferencesKey("starred_messages_$threadId")].orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
     }
 
+    fun starredIndex(): Flow<Map<Long, Set<Long>>> = context.dataStore.data.map { prefs ->
+        prefs.asMap().entries.mapNotNull { (key, value) ->
+            val threadId = key.name.takeIf { it.startsWith("starred_messages_") }
+                ?.removePrefix("starred_messages_")?.toLongOrNull() ?: return@mapNotNull null
+            val ids = (value as? Set<*>)?.mapNotNull { (it as? String)?.toLongOrNull() }.orEmpty().toSet()
+            if (ids.isEmpty()) null else threadId to ids
+        }.toMap()
+    }
+
     suspend fun toggleStarredMessage(threadId: Long, messageId: Long) {
         val key = stringSetPreferencesKey("starred_messages_$threadId")
         val value = messageId.toString()

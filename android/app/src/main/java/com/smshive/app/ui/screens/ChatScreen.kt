@@ -160,6 +160,8 @@ fun ChatScreen(
     wallpaper: ChatWallpaper,
     bubbleAccent: BubbleAccent,
     onBack: () -> Unit,
+    focusedMessageId: Long?,
+    onFocusedMessageShown: () -> Unit,
     onSend: (address: String, body: String, subId: Int) -> Unit,
     onSendAttachment: (address: String, body: String, mediaUri: String?, mimeType: String?, subId: Int) -> Unit,
     onSchedule: (address: String, body: String, delayMinutes: Long, subId: Int) -> Unit,
@@ -182,6 +184,9 @@ fun ChatScreen(
     val context = LocalContext.current
     var editor by rememberSaveable(address, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue())
+    }
+    val reactionAppIntent = remember(context, address, isBlocked) {
+        if (isBlocked) null else RcsHandoff.composeIntent(context, address, "")
     }
     val draft = editor.text
     var replyQuote by rememberSaveable(address) { mutableStateOf<String?>(null) }
@@ -256,8 +261,14 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     LaunchedEffect(displayedMessages.size) {
-        if (displayedMessages.isNotEmpty() && chatSearchQuery.isBlank()) {
-            runCatching { listState.animateScrollToItem(displayedMessages.size - 1) }
+        if (focusedMessageId != null) {
+            val index = displayedMessages.indexOfFirst { it.id == focusedMessageId }
+            if (index >= 0) {
+                listState.scrollToItem(index)
+                onFocusedMessageShown()
+            }
+        } else if (displayedMessages.isNotEmpty() && chatSearchQuery.isBlank()) {
+            listState.animateScrollToItem(displayedMessages.size - 1)
         }
     }
 
@@ -532,6 +543,14 @@ fun ChatScreen(
                             ) {
                                 { emoji -> onSend(targetAddress, SmsReactions.encode(emoji, msg.body), selectedSubId) }
                             } else null,
+                            onExternalReaction = reactionAppIntent?.let { intent ->
+                                {
+                                    runCatching { context.startActivity(intent) }.onFailure {
+                                        Toast.makeText(context, "לא ניתן לפתוח את אפליקציית ה-RCS", Toast.LENGTH_SHORT).show()
+                                    }
+                                    Unit
+                                }
+                            },
                             outgoingColor = outgoingBubbleColor,
                             onCopyOtp = onCopyOtp,
                             onCopyMessage = onCopyMessage,
@@ -1144,6 +1163,7 @@ private fun MessageBubble(
     sims: List<SimInfo>,
     reactions: List<String>,
     onReact: ((String) -> Unit)?,
+    onExternalReaction: (() -> Unit)?,
     outgoingColor: Color,
     onCopyOtp: (String) -> Unit,
     onCopyMessage: (String) -> Unit,
@@ -1436,6 +1456,8 @@ private fun MessageBubble(
                 onDismissRequest = { showBubbleMenu = false }
             ) {
                 if (onReact != null) {
+                    Text("שליחה כתגובת SMS", modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium)
                     SmsReactions.choices.chunked(3).forEach { choices ->
                         Row(Modifier.padding(horizontal = 8.dp)) {
                             choices.forEach { (emoji, label) ->
@@ -1449,6 +1471,12 @@ private fun MessageBubble(
                         }
                     }
                     HorizontalDivider()
+                }
+                if (onReact != null && onExternalReaction != null) {
+                    DropdownMenuItem(
+                        text = { Text("פתח את השיחה באפליקציית RCS") },
+                        onClick = { showBubbleMenu = false; onExternalReaction() }
+                    )
                 }
                 DropdownMenuItem(
                     text = { Text(if (starred) "הסר סימון" else "סמן בכוכב") },

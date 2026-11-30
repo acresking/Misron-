@@ -36,13 +36,14 @@ import androidx.lifecycle.ViewModelProvider
 import com.smshive.app.ui.screens.ChatScreen
 import com.smshive.app.ui.screens.HiveScreen
 import com.smshive.app.ui.screens.InboxScreen
+import com.smshive.app.ui.screens.StarredScreen
 import com.smshive.app.ui.screens.ProtocolsScreen
 import com.smshive.app.ui.screens.SettingsScreen
 import com.smshive.app.ui.screens.VaultScreen
 import com.smshive.app.ui.theme.SmsHiveTheme
 
 private enum class Screen {
-    INBOX, CHAT, HIVE, VAULT, SETTINGS, PROTOCOLS
+    INBOX, CHAT, HIVE, VAULT, SETTINGS, PROTOCOLS, STARRED
 }
 
 class MainActivity : FragmentActivity() {
@@ -169,6 +170,8 @@ private fun MisronRoot(
     var activeAddress by remember { mutableStateOf("") }
     var activeTitle by remember { mutableStateOf("") }
     var activeSubId by remember { mutableIntStateOf(-1) }
+    var focusedMessageId by remember { mutableStateOf<Long?>(null) }
+    var returnToStars by remember { mutableStateOf(false) }
     var askedOnce by remember { mutableStateOf(false) }
     var showRecipientPicker by remember { mutableStateOf(false) }
 
@@ -258,6 +261,7 @@ private fun MisronRoot(
             onNewMessageClick = { showRecipientPicker = true },
             onVaultClick = { currentScreen = Screen.VAULT },
             onSettingsClick = { currentScreen = Screen.SETTINGS },
+            onStarredClick = { currentScreen = Screen.STARRED },
             onCopyOtp = vm::copyOtp,
             onTogglePin = vm::togglePin,
             onToggleArchive = vm::toggleArchive,
@@ -270,6 +274,25 @@ private fun MisronRoot(
             onEmptyTrash = vm::emptyTrash,
             onDeleteThread = vm::deleteThread
         )
+
+        Screen.STARRED -> {
+            val items by remember(threads) { vm.starredInbox(threads) }.collectAsState(initial = null)
+            StarredScreen(
+                items = items,
+                onBack = { currentScreen = Screen.INBOX },
+                onOpen = { thread, message ->
+                    activeThreadId = thread.threadId
+                    activeAddress = thread.address
+                    activeTitle = thread.displayTitle
+                    activeSubId = thread.preferredSubId ?: thread.subscriptionId
+                    focusedMessageId = message.id
+                    returnToStars = true
+                    vm.openThread(thread.threadId, thread.address)
+                    currentScreen = Screen.CHAT
+                },
+                onRemove = { thread, message -> vm.toggleStarredMessage(thread.threadId, message.id) }
+            )
+        }
 
         Screen.CHAT -> {
             val thread = threads.firstOrNull { it.threadId == activeThreadId }
@@ -286,9 +309,13 @@ private fun MisronRoot(
                 templates = templates,
                 wallpaper = appearance?.first ?: settings.chatWallpaper,
                 bubbleAccent = appearance?.second ?: settings.bubbleAccent,
+                focusedMessageId = focusedMessageId,
+                onFocusedMessageShown = { focusedMessageId = null },
                 onBack = {
                     vm.closeActiveThread()
-                    currentScreen = Screen.INBOX
+                    focusedMessageId = null
+                    currentScreen = if (returnToStars) Screen.STARRED else Screen.INBOX
+                    returnToStars = false
                 },
                 onSend = { addr, body, subId ->
                     if (group) {

@@ -149,6 +149,7 @@ fun InboxScreen(
     onNewMessageClick: () -> Unit,
     onVaultClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onStarredClick: () -> Unit,
     onCopyOtp: (String) -> Unit,
     onTogglePin: (ThreadSummary) -> Unit,
     onToggleArchive: (ThreadSummary) -> Unit,
@@ -597,6 +598,10 @@ fun InboxScreen(
                 DropdownMenuItem(text = { Text("הגדרות") }, onClick = {
                     showProfileMenu = false
                     onSettingsClick()
+                })
+                DropdownMenuItem(text = { Text("הודעות מסומנות בכוכב") }, onClick = {
+                    showProfileMenu = false
+                    onStarredClick()
                 })
                 DropdownMenuItem(text = { Text("ארכיון") }, onClick = {
                     showProfileMenu = false

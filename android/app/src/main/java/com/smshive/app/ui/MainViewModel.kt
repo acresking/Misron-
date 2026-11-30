@@ -37,6 +37,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -349,6 +351,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    fun starredInbox(threads: List<ThreadSummary>) =
+        prefs.starredIndex().combine(prefs.settings) { index, cfg -> index to cfg }.map { (index, cfg) ->
+            threads.filter { it.threadId in index && !it.isVaulted && !it.isTrashed }
+                .flatMap { thread ->
+                    val selected = index[thread.threadId].orEmpty()
+                    smsRepo.loadMessages(thread.threadId, thread.address, cfg.otpAutoDetect, cfg.spamShieldEnabled)
+                        .filter { it.id in selected }.map { thread to it }
+                }.sortedByDescending { it.second.timestamp }.toList()
+        }.catch { error ->
+            Log.w("Misron", "Could not load starred messages", error)
+            emit(emptyList())
+        }
 
     fun starredMessages(threadId: Long) = prefs.starredMessages(threadId).withReadRecovery()
 
