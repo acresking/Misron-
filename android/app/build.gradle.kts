@@ -13,8 +13,8 @@ android {
         applicationId = "com.smshive.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10003
-        versionName = "1.0.2"
+        versionCode = 10004
+        versionName = "1.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -29,7 +29,7 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = providers.gradleProperty("misronDebugSuffix").orElse(".debug").get()
             isMinifyEnabled = false
         }
     }
@@ -58,6 +58,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.fragment:fragment:1.8.5")
 
     // Compose Material 3 & Icons
     implementation("androidx.compose.ui:ui")
