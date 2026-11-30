@@ -92,6 +92,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.TopAppBar
@@ -167,7 +168,9 @@ fun ChatScreen(
     onCopyMessage: (String) -> Unit,
     onDeleteMessage: (Long) -> Unit,
     onUseTemplate: (MessageTemplateEntity) -> Unit,
-    onChangeAppearance: (ChatWallpaper, BubbleAccent) -> Unit
+    onChangeAppearance: (ChatWallpaper, BubbleAccent) -> Unit,
+    notificationsMuted: Boolean,
+    onMuteNotifications: ((Boolean) -> Unit)?
 ) {
     val context = LocalContext.current
     var draft by remember { mutableStateOf("") }
@@ -815,6 +818,16 @@ fun ChatScreen(
             ) {
                 Text(title.ifBlank { address }, style = MaterialTheme.typography.headlineSmall)
                 if (title.isNotBlank() && title != address) Text(address)
+                if (onMuteNotifications != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("השתקת התראות SMS")
+                        Switch(checked = notificationsMuted, onCheckedChange = onMuteNotifications)
+                    }
+                }
                 HorizontalDivider()
                 Text("קישורים בשיחה", style = MaterialTheme.typography.titleMedium)
                 if (links.isEmpty()) {

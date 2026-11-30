@@ -277,51 +277,56 @@ private fun MisronRoot(
             onDeleteThread = vm::deleteThread
         )
 
-        Screen.CHAT -> ChatScreen(
-            title = activeTitle,
-            address = activeAddress,
-            messages = if (activeThreadId != 0L) messages else emptyList(),
-            sims = sims,
-            contacts = contacts,
-            initialSubId = activeSubId,
-            templates = templates,
-            wallpaper = settings.chatWallpaper,
-            bubbleAccent = settings.bubbleAccent,
-            onBack = {
-                vm.closeActiveThread()
-                currentScreen = Screen.INBOX
-            },
-            onSend = { addr, body, subId ->
-                vm.sendSms(addr, body, subId) { newThreadId ->
-                    if (activeThreadId == 0L || activeThreadId == -1L) {
-                        if (newThreadId != 0L) {
-                            activeThreadId = newThreadId
-                            activeAddress = addr
-                            activeTitle = addr
+        Screen.CHAT -> {
+            val thread = threads.firstOrNull { it.threadId == activeThreadId }
+            ChatScreen(
+                title = activeTitle,
+                address = activeAddress,
+                messages = if (activeThreadId != 0L) messages else emptyList(),
+                sims = sims,
+                contacts = contacts,
+                initialSubId = activeSubId,
+                templates = templates,
+                wallpaper = settings.chatWallpaper,
+                bubbleAccent = settings.bubbleAccent,
+                onBack = {
+                    vm.closeActiveThread()
+                    currentScreen = Screen.INBOX
+                },
+                onSend = { addr, body, subId ->
+                    vm.sendSms(addr, body, subId) { newThreadId ->
+                        if (activeThreadId == 0L || activeThreadId == -1L) {
+                            if (newThreadId != 0L) {
+                                activeThreadId = newThreadId
+                                activeAddress = addr
+                                activeTitle = addr
+                            }
                         }
                     }
-                }
-            },
-            onSendAttachment = { addr, body, mediaUri, _, subId ->
-                vm.sendRichAttachment(addr, body, mediaUri, subId) { newThreadId ->
-                    if (activeThreadId == 0L || activeThreadId == -1L) {
-                        if (newThreadId != 0L) {
-                            activeThreadId = newThreadId
-                            activeAddress = addr
-                            activeTitle = addr
+                },
+                onSendAttachment = { addr, body, mediaUri, _, subId ->
+                    vm.sendRichAttachment(addr, body, mediaUri, subId) { newThreadId ->
+                        if (activeThreadId == 0L || activeThreadId == -1L) {
+                            if (newThreadId != 0L) {
+                                activeThreadId = newThreadId
+                                activeAddress = addr
+                                activeTitle = addr
+                            }
                         }
                     }
-                }
-            },
-            onSchedule = vm::scheduleSms,
-            onCopyOtp = vm::copyOtp,
-            onCopyMessage = vm::copyText,
-            onDeleteMessage = { msgId ->
-                if (activeThreadId != 0L) vm.deleteMessage(msgId, activeThreadId)
-            },
-            onUseTemplate = vm::useTemplate,
-            onChangeAppearance = vm::setChatAppearance
-        )
+                },
+                onSchedule = vm::scheduleSms,
+                onCopyOtp = vm::copyOtp,
+                onCopyMessage = vm::copyText,
+                onDeleteMessage = { msgId ->
+                    if (activeThreadId != 0L) vm.deleteMessage(msgId, activeThreadId)
+                },
+                onUseTemplate = vm::useTemplate,
+                onChangeAppearance = vm::setChatAppearance,
+                notificationsMuted = thread?.isMuted ?: false,
+                onMuteNotifications = thread?.let { summary -> { muted -> vm.setThreadMuted(summary, muted) } }
+            )
+        }
 
         Screen.HIVE -> HiveScreen(
             settings = settings,

@@ -406,6 +406,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setThreadMuted(thread: ThreadSummary, muted: Boolean) {
+        viewModelScope.launch {
+            ensureMeta(thread.threadId, thread.address)
+            db.threadMetaDao().setMuted(thread.threadId, muted)
+            refreshAll()
+        }
+    }
+
     fun toggleArchive(thread: ThreadSummary) {
         viewModelScope.launch {
             ensureMeta(thread.threadId, thread.address)
