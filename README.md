@@ -1,6 +1,6 @@
 # Misron — מִסְרוֹן
 
-אפליקציית SMS / MMS מודרנית, מהירה ומאובטחת בקוד פתוח לאנדרואיד (Kotlin + Jetpack Compose + Material 3).
+אפליקציית SMS בקוד פתוח לאנדרואיד (Kotlin + Jetpack Compose + Material 3).
 
 ## פיצ'רים עיקריים
 - **עיצוב Material You & AMOLED**: תמיכה מלאה בעברית (RTL) ואנגלית, מצב AMOLED שחור מוחלט, כהה, בהיר ו-Dynamic Color.
@@ -11,8 +11,20 @@
 - **תזמון הודעות ותבניות מהירות**: שליחת הודעות מתוזמנות ברקע (`WorkManager`) + תבניות תשובה מהירות.
 - **מוכנות לחיבור שרת וכוורת (אופציונלי)**: אפשרות עתידית לחיבור WebSocket/REST מוצפן (AES-256-GCM) לסנכרון וגישור מול דפדפן, טלגרם ובוטים.
 
+## תאימות הודעות
+
+| אופן שליחה | תמיכה |
+| --- | --- |
+| SMS | שליחה וקבלה עם Android ו-iPhone, כולל עברית והודעות מרובות מקטעים |
+| ריאקשנים ב-SMS | לחיצה ארוכה על הודעה נכנסת בשיחה אישית שולחת אימוג׳י עם ציטוט. Misron מצמידה ריאקשנים מזוהים להודעה כאשר יש התאמת טקסט חד-משמעית |
+| MMS | שליחת תמונות, וידאו ושמע והורדת הודעות MMS באמצעות Android. נדרשים תפקיד אפליקציית ההודעות ותמיכת המפעיל. |
+| RCS | דורש חיבור לשירות RCS. זמינות באייפון תלויה במפעיל ובגרסת iOS |
+| iMessage | שירות של Apple בין מכשירי Apple |
+
 ## בנייה (Build)
 ```bash
 cd android
 ./gradlew assembleDebug
 ```
+
+MMS uses the Apache-2.0 [android-smsmms library](https://github.com/klinker41/android-smsmms) for PDU composition and provider persistence. Misron also includes an adapted parser with bounded part sizes and nesting.

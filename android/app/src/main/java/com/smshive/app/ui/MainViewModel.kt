@@ -9,6 +9,10 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Telephony
 import android.widget.Toast
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.catch
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.smshive.app.SmsHiveApp
@@ -32,11 +36,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class InboxFilter {
-    ALL, UNREAD, OTP, ARCHIVED, SPAM, TRASH
+    ALL, GROUPS, UNREAD, OTP, ARCHIVED, SPAM, TRASH
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -47,7 +54,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val simRepo = app.simRepository
     private val hiveManager = app.hiveSyncManager
 
-    val settings: StateFlow<AppSettings> = prefs.settings.stateIn(
+    val settings: StateFlow<AppSettings> = prefs.settings.withReadRecovery().stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
         AppSettings()
@@ -56,15 +63,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val hiveState: StateFlow<HiveUiState> = hiveManager.state
 
     val queuedSyncCount: StateFlow<Int> = db.syncQueueDao().observePendingCount()
+        .withReadRecovery()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val templates: StateFlow<List<MessageTemplateEntity>> = db.messageTemplateDao().observeAll()
+        .withReadRecovery()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val scheduledMessages: StateFlow<List<ScheduledMessageEntity>> = db.scheduledMessageDao().observeAll()
+        .withReadRecovery()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val spamRules: StateFlow<List<SpamRuleEntity>> = db.spamRuleDao().observeAll()
+        .withReadRecovery()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _threads = MutableStateFlow<List<ThreadSummary>>(emptyList())
@@ -104,12 +115,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val selectedThreadIds: StateFlow<Set<Long>> = _selectedThreadIds.asStateFlow()
 
     private var activeObservedThreadId: Long = -1L
+    private var activeAddressHint = ""
+    private var inboxRefresh: Job? = null
+    private var chatRefresh: Job? = null
 
     private val smsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             refreshAll()
             if (activeObservedThreadId > 0L) {
-                openThread(activeObservedThreadId)
+                loadThread(activeObservedThreadId, activeAddressHint, markRead = false)
             }
         }
     }
@@ -121,6 +135,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 true,
                 smsObserver
             )
+        }
+        runCatching {
+            app.contentResolver.registerContentObserver(Telephony.Mms.CONTENT_URI, true, smsObserver)
         }
         refreshAll()
     }
@@ -138,29 +155,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun <T> kotlinx.coroutines.flow.Flow<T>.withReadRecovery() = catch { error ->
+        Log.w("Misron", "Could not read local app data", error)
+    }
+
     fun refreshAll() {
-        viewModelScope.launch {
-            _sims.value = simRepo.getActiveSims()
-            val cfg = prefs.settings.first()
-            if (_threads.value.isEmpty()) {
-                _isLoadingThreads.value = true
-                // Stage 1: Fast initial paint (last 250 messages -> <150ms)
-                _threads.value = smsRepo.loadThreads(
-                    detectOtp = cfg.otpAutoDetect,
-                    spamShieldEnabled = cfg.spamShieldEnabled,
-                    maxRowsToScan = 250
-                )
+        inboxRefresh?.cancel()
+        inboxRefresh = viewModelScope.launch {
+            try {
+                _sims.value = simRepo.getActiveSims()
+                val cfg = prefs.settings.withReadRecovery().firstOrNull() ?: settings.value
+                if (_threads.value.isEmpty()) {
+                    _isLoadingThreads.value = true
+                    _threads.value = smsRepo.loadThreads(cfg.otpAutoDetect, cfg.spamShieldEnabled, 250)
+                    _isLoadingThreads.value = false
+                }
+                _threads.value = smsRepo.loadThreads(cfg.otpAutoDetect, cfg.spamShieldEnabled)
+                if (_contacts.value.isEmpty()) _contacts.value = smsRepo.loadContacts()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("Misron", "Could not refresh the inbox", error)
+            } finally {
                 _isLoadingThreads.value = false
-            }
-            // Stage 2: Full history sync in background
-            _threads.value = smsRepo.loadThreads(
-                detectOtp = cfg.otpAutoDetect,
-                spamShieldEnabled = cfg.spamShieldEnabled,
-                maxRowsToScan = Int.MAX_VALUE
-            )
-            _isLoadingThreads.value = false
-            if (_contacts.value.isEmpty()) {
-                _contacts.value = smsRepo.loadContacts()
             }
         }
     }
@@ -196,7 +213,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteMessage(messageId: Long, threadId: Long) {
         viewModelScope.launch {
-            smsRepo.deleteMessage(messageId)
+            val mmsProviderId = _currentMessages.value.firstOrNull { it.id == messageId }?.mmsProviderId
+            smsRepo.deleteMessage(messageId, mmsProviderId)
             openThread(threadId)
             refreshAll()
         }
@@ -211,22 +229,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openThread(threadId: Long, addressHint: String = "") {
+        if (activeObservedThreadId != threadId) {
+            _currentMessages.value = emptyList()
+            activeAddressHint = addressHint
+        } else if (addressHint.isNotBlank()) {
+            activeAddressHint = addressHint
+        }
         activeObservedThreadId = threadId
-        viewModelScope.launch {
-            val cfg = prefs.settings.first()
-            smsRepo.markThreadRead(threadId)
-            _currentMessages.value = smsRepo.loadMessages(
-                threadId = threadId,
-                addressHint = addressHint,
-                detectOtp = cfg.otpAutoDetect,
-                spamShieldEnabled = cfg.spamShieldEnabled
-            )
-            refreshAll()
+        loadThread(threadId, activeAddressHint, markRead = true)
+    }
+
+    private fun loadThread(threadId: Long, addressHint: String, markRead: Boolean) {
+        chatRefresh?.cancel()
+        chatRefresh = viewModelScope.launch {
+            try {
+                val cfg = prefs.settings.withReadRecovery().firstOrNull() ?: settings.value
+                val messages = smsRepo.loadMessages(threadId, addressHint, cfg.otpAutoDetect, cfg.spamShieldEnabled)
+                if (activeObservedThreadId == threadId) _currentMessages.value = messages
+                if (markRead) smsRepo.markThreadRead(threadId)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("Misron", "Could not refresh the conversation", error)
+            }
         }
     }
 
     fun closeActiveThread() {
         activeObservedThreadId = -1L
+        activeAddressHint = ""
+        chatRefresh?.cancel()
     }
 
     fun toggleSelectThread(threadId: Long) {
@@ -285,10 +317,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         groupTitle: String,
         body: String,
         subscriptionId: Int,
+        useMms: Boolean = false,
         onSent: (Long, String) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
-            val res = smsRepo.sendGroupSms(addresses, groupTitle, body, subscriptionId)
+            val res = if (useMms) smsRepo.sendGroupMms(addresses, groupTitle, body, subscriptionId)
+                else smsRepo.sendGroupSms(addresses, groupTitle, body, subscriptionId)
             res.onSuccess { gid ->
                 openThread(gid, addresses.joinToString(","))
                 refreshAll()
@@ -303,13 +337,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         address: String,
         body: String,
         mediaUri: String?,
-        mediaMimeType: String?,
         subscriptionId: Int,
         onSent: (Long) -> Unit = {}
     ) {
         viewModelScope.launch {
-            val isRcs = settings.value.rcsEnabled
-            val res = smsRepo.sendRichAttachment(address, body, mediaUri, mediaMimeType, subscriptionId, isRcs)
+            val res = smsRepo.sendRichAttachment(address, body, mediaUri, subscriptionId)
             res.onSuccess { threadId ->
                 if (threadId > 0) openThread(threadId)
                 refreshAll()
@@ -320,12 +352,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setChatAppearance(wallpaper: ChatWallpaper, accent: BubbleAccent) {
-        viewModelScope.launch { prefs.setChatAppearance(wallpaper, accent) }
+    fun starredInbox(threads: List<ThreadSummary>) =
+        prefs.starredIndex().combine(prefs.settings) { index, cfg -> index to cfg }.map { (index, cfg) ->
+            threads.filter { it.threadId in index && !it.isVaulted && !it.isTrashed }
+                .flatMap { thread ->
+                    val selected = index[thread.threadId].orEmpty()
+                    smsRepo.loadMessages(thread.threadId, thread.address, cfg.otpAutoDetect, cfg.spamShieldEnabled)
+                        .filter { it.id in selected }.map { thread to it }
+                }.sortedByDescending { it.second.timestamp }.toList()
+        }.catch { error ->
+            Log.w("Misron", "Could not load starred messages", error)
+            emit(emptyList())
+        }
+
+    fun starredMessages(threadId: Long) = prefs.starredMessages(threadId).withReadRecovery()
+
+    fun toggleStarredMessage(threadId: Long, messageId: Long) {
+        viewModelScope.launch { prefs.toggleStarredMessage(threadId, messageId) }
     }
 
-    fun setRcsEnabled(enabled: Boolean) {
-        viewModelScope.launch { prefs.setRcsEnabled(enabled) }
+    fun chatAppearance(threadId: Long) = prefs.chatAppearance(threadId).withReadRecovery()
+
+    fun setChatAppearance(threadId: Long, wallpaper: ChatWallpaper, accent: BubbleAccent) {
+        viewModelScope.launch { prefs.setChatAppearance(threadId, wallpaper, accent) }
     }
 
     fun setUserProfile(name: String, avatarEmoji: String, photoUri: String) {
@@ -343,7 +392,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 body = body,
                 timestamp = System.currentTimeMillis(),
                 isIncoming = false,
-                status = com.smshive.app.data.model.MessageStatus.SENT,
+                status = com.smshive.app.data.model.MessageStatus.SENDING,
                 subscriptionId = subscriptionId
             )
             _currentMessages.value = _currentMessages.value + optimisticMsg
@@ -363,6 +412,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshAll()
                 onSent(threadId)
             }.onFailure { err ->
+                _currentMessages.value = _currentMessages.value.filterNot { it.id == optimisticId }
                 Toast.makeText(app, "שגיאה בשליחה: ${err.message}", Toast.LENGTH_SHORT).show()
             }
         }
@@ -407,6 +457,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             ensureMeta(thread.threadId, thread.address)
             db.threadMetaDao().setPinned(thread.threadId, !thread.isPinned)
+            refreshAll()
+        }
+    }
+
+    fun setThreadMuted(thread: ThreadSummary, muted: Boolean) {
+        viewModelScope.launch {
+            ensureMeta(thread.threadId, thread.address)
+            db.threadMetaDao().setMuted(thread.threadId, muted)
             refreshAll()
         }
     }

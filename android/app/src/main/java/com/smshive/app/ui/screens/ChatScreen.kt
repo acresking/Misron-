@@ -2,7 +2,14 @@ package com.smshive.app.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
 import android.content.Context
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import android.content.Intent
+import com.smshive.app.telephony.RcsHandoff
+import android.telephony.SmsMessage
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.location.LocationManager
@@ -27,6 +34,12 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,6 +83,7 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Stop
@@ -84,12 +98,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -114,6 +133,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.smshive.app.data.db.MessageTemplateEntity
+import com.smshive.app.data.model.SmsReactions
 import com.smshive.app.data.model.ChatMessage
 import com.smshive.app.data.model.DeviceContact
 import com.smshive.app.data.model.MessageStatus
@@ -127,21 +147,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private val stickerPack = listOf(
-    "👋" to "היי!",
-    "❤️" to "אוהב/ת",
-    "👍" to "סגור!",
-    "😂" to "חחח",
-    "🎉" to "מזל טוב!",
-    "🔥" to "אש!",
-    "🙏" to "תודה רבה!",
-    "🚀" to "בדרך!",
-    "☕" to "קפה?",
-    "🏠" to "הגעתי הביתה",
-    "⏰" to "מאחר/ת בדקה",
-    "✅" to "בוצע!"
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
@@ -154,8 +159,9 @@ fun ChatScreen(
     templates: List<MessageTemplateEntity>,
     wallpaper: ChatWallpaper,
     bubbleAccent: BubbleAccent,
-    rcsEnabled: Boolean,
     onBack: () -> Unit,
+    focusedMessageId: Long?,
+    onFocusedMessageShown: () -> Unit,
     onSend: (address: String, body: String, subId: Int) -> Unit,
     onSendAttachment: (address: String, body: String, mediaUri: String?, mimeType: String?, subId: Int) -> Unit,
     onSchedule: (address: String, body: String, delayMinutes: Long, subId: Int) -> Unit,
@@ -163,10 +169,29 @@ fun ChatScreen(
     onCopyMessage: (String) -> Unit,
     onDeleteMessage: (Long) -> Unit,
     onUseTemplate: (MessageTemplateEntity) -> Unit,
-    onChangeAppearance: (ChatWallpaper, BubbleAccent) -> Unit
+    onChangeAppearance: (ChatWallpaper, BubbleAccent) -> Unit,
+    notificationsMuted: Boolean,
+    onMuteNotifications: ((Boolean) -> Unit)?,
+    isGroup: Boolean,
+    isMmsGroup: Boolean,
+    starredMessages: Set<Long>,
+    onToggleStar: (Long) -> Unit,
+    onArchive: (() -> Unit)?,
+    onBlock: (() -> Unit)?,
+    isArchived: Boolean,
+    isBlocked: Boolean
 ) {
     val context = LocalContext.current
-    var draft by remember { mutableStateOf("") }
+    var editor by rememberSaveable(address, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue())
+    }
+    val reactionAppIntent = remember(context, address, isBlocked) {
+        if (isBlocked) null else RcsHandoff.composeIntent(context, address, "")
+    }
+    val draft = editor.text
+    var replyQuote by rememberSaveable(address) { mutableStateOf<String?>(null) }
+    val outgoingText = replyQuote?.let { "> $it\n${draft.trim()}" } ?: draft.trim()
+    val composerFocus = remember { FocusRequester() }
     var targetAddress by remember(address) { mutableStateOf(address) }
     var selectedContactName by remember(address) { mutableStateOf("") }
     var selectedSubId by remember(initialSubId, sims) {
@@ -178,9 +203,10 @@ fun ChatScreen(
     var showSimMenu by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var showTemplatesSheet by remember { mutableStateOf(false) }
-    var showStickersSheet by remember { mutableStateOf(false) }
+    var showEmojiPicker by remember { mutableStateOf(false) }
     var showContactAttachDialog by remember { mutableStateOf(false) }
     var showAppearanceSheet by remember { mutableStateOf(false) }
+    var showChatDetails by remember(address) { mutableStateOf(false) }
     var showScheduleDialog by remember { mutableStateOf(false) }
     var showChatSearch by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
@@ -198,19 +224,19 @@ fun ChatScreen(
     val pickImageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         val dest = targetAddress.trim()
         if (uri != null && dest.isNotEmpty()) {
-            onSendAttachment(dest, "📷 תמונה", uri.toString(), "image/*", selectedSubId)
+            onSendAttachment(dest, draft.trim(), uri.toString(), "image/*", selectedSubId)
         }
     }
     val pickVideoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         val dest = targetAddress.trim()
         if (uri != null && dest.isNotEmpty()) {
-            onSendAttachment(dest, "🎥 סרטון", uri.toString(), "video/*", selectedSubId)
+            onSendAttachment(dest, draft.trim(), uri.toString(), "video/*", selectedSubId)
         }
     }
-    val pickFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+    val pickAudioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         val dest = targetAddress.trim()
         if (uri != null && dest.isNotEmpty()) {
-            onSendAttachment(dest, "📎 קובץ מצורף", uri.toString(), "*/*", selectedSubId)
+            onSendAttachment(dest, draft.trim(), uri.toString(), "audio/*", selectedSubId)
         }
     }
     val audioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -226,16 +252,23 @@ fun ChatScreen(
         }
     }
 
-    val displayedMessages = remember(messages, chatSearchQuery) {
-        if (chatSearchQuery.isBlank()) messages
-        else messages.filter { it.body.contains(chatSearchQuery, ignoreCase = true) }
+    val reactionTimeline = remember(messages) { SmsReactions.resolve(messages) }
+    val displayedMessages = remember(reactionTimeline, chatSearchQuery) {
+        if (chatSearchQuery.isBlank()) reactionTimeline.messages
+        else reactionTimeline.messages.filter { it.body.contains(chatSearchQuery, ignoreCase = true) }
     }
 
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     LaunchedEffect(displayedMessages.size) {
-        if (displayedMessages.isNotEmpty() && chatSearchQuery.isBlank()) {
-            runCatching { listState.animateScrollToItem(displayedMessages.size - 1) }
+        if (focusedMessageId != null) {
+            val index = displayedMessages.indexOfFirst { it.id == focusedMessageId }
+            if (index >= 0) {
+                listState.scrollToItem(index)
+                onFocusedMessageShown()
+            }
+        } else if (displayedMessages.isNotEmpty() && chatSearchQuery.isBlank()) {
+            listState.animateScrollToItem(displayedMessages.size - 1)
         }
     }
 
@@ -292,7 +325,10 @@ fun ChatScreen(
                     }
                 },
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = if (address.isNotBlank()) Modifier.clickable { showChatDetails = true } else Modifier,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         val headerTitle = selectedContactName.ifBlank { title }.ifBlank { "הודעה חדשה" }
                         val headerAddr = address.ifBlank { targetAddress }
                         if (headerAddr.isNotBlank()) {
@@ -319,8 +355,12 @@ fun ChatScreen(
                             )
                             Text(
                                 text = buildString {
-                                    if (headerAddr.isNotBlank() && headerTitle != headerAddr) append("$headerAddr • ")
-                                    append(if (rcsEnabled) "RCS פעיל" else "SMS / MMS")
+                                    if (isGroup) {
+                                        append("${address.split(',').size} משתתפים • ${if (isMmsGroup) "MMS" else "SMS"}")
+                                    } else {
+                                        if (headerAddr.isNotBlank() && headerTitle != headerAddr) append("$headerAddr • ")
+                                        append("SMS / MMS")
+                                    }
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -329,8 +369,10 @@ fun ChatScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showAppearanceSheet = true }) {
-                        Icon(Icons.Default.Palette, contentDescription = "עיצוב ורקע שיחה")
+                    if (address.isNotBlank()) {
+                        IconButton(onClick = { showChatDetails = true }) {
+                            Icon(Icons.Default.Info, contentDescription = "פרטי שיחה וקישורים")
+                        }
                     }
                     if (messages.isNotEmpty()) {
                         IconButton(onClick = {
@@ -495,9 +537,29 @@ fun ChatScreen(
                         MessageBubble(
                             msg = msg,
                             sims = sims,
+                            reactions = reactionTimeline.byTarget[msg].orEmpty(),
+                            onReact = if (msg.isIncoming && !msg.isSpam && msg.body.isNotBlank() &&
+                                targetAddress.matches(Regex("\\+?[0-9][0-9 ()-]*"))
+                            ) {
+                                { emoji -> onSend(targetAddress, SmsReactions.encode(emoji, msg.body), selectedSubId) }
+                            } else null,
+                            onExternalReaction = reactionAppIntent?.let { intent ->
+                                {
+                                    runCatching { context.startActivity(intent) }.onFailure {
+                                        Toast.makeText(context, "לא ניתן לפתוח את אפליקציית ה-RCS", Toast.LENGTH_SHORT).show()
+                                    }
+                                    Unit
+                                }
+                            },
                             outgoingColor = outgoingBubbleColor,
                             onCopyOtp = onCopyOtp,
                             onCopyMessage = onCopyMessage,
+                            starred = msg.id in starredMessages,
+                            onToggleStar = { onToggleStar(msg.id) },
+                            onReply = {
+                                replyQuote = msg.body.trim().lineSequence().firstOrNull().orEmpty().take(140)
+                                composerFocus.requestFocus()
+                            },
                             onDeleteMessage = { onDeleteMessage(msg.id) }
                         )
                     }
@@ -529,19 +591,35 @@ fun ChatScreen(
                 }
             }
 
-            // Google Messages style Composer
+            // SMS composer
             Surface(
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                 tonalElevation = 3.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    if (draft.isNotEmpty()) {
-                        val isUnicode = draft.any { it.code > 127 }
-                        val limit = if (isUnicode) 70 else 160
-                        val parts = ((draft.length - 1) / limit) + 1
+                    replyQuote?.let { quote ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                quote, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(start = 10.dp),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            IconButton(onClick = { replyQuote = null }) {
+                                Icon(Icons.Default.Close, contentDescription = "בטל מענה")
+                            }
+                        }
+                    }
+                    if (draft.isNotEmpty() && !isMmsGroup) {
+                        val (parts, units, remaining) = remember(outgoingText) {
+                            SmsMessage.calculateLength(outgoingText, false)
+                        }
                         Text(
-                            text = "${draft.length}/$limit ($parts SMS) • ${if (rcsEnabled) "RCS" else "SMS"}",
+                            text = "$units/${units + remaining} · $parts SMS",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
@@ -555,26 +633,26 @@ fun ChatScreen(
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        IconButton(onClick = { showAttachSheet = true }) {
+                        if (!isGroup || isMmsGroup) IconButton(onClick = { showAttachSheet = true }) {
                             Icon(
                                 Icons.Default.Add,
-                                contentDescription = "צרף קובץ / מיקום / סטיקר",
+                                contentDescription = "הוסף מדיה או מיקום",
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        IconButton(onClick = { showStickersSheet = true }) {
+                        IconButton(onClick = { showEmojiPicker = true }) {
                             Icon(
                                 Icons.Default.EmojiEmotions,
-                                contentDescription = "סטיקרים ו-GIF",
+                                contentDescription = "אימוג׳ים",
                                 tint = MaterialTheme.colorScheme.secondary
                             )
                         }
 
                         OutlinedTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
+                            value = editor,
+                            onValueChange = { editor = it },
                             placeholder = {
-                                Text(if (rcsEnabled) "הודעת RCS..." else "הודעת טקסט...")
+                                Text(if (isGroup) "הודעה לחברי הקבוצה" else "הודעת SMS")
                             },
                             maxLines = 5,
                             colors = OutlinedTextFieldDefaults.colors(
@@ -583,13 +661,13 @@ fun ChatScreen(
                                 focusedBorderColor = Color.Transparent,
                                 unfocusedBorderColor = Color.Transparent
                             ),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).focusRequester(composerFocus),
                             shape = RoundedCornerShape(26.dp)
                         )
 
                         Spacer(Modifier.width(6.dp))
 
-                        if (draft.isBlank()) {
+                        if (draft.isBlank() && !isGroup) {
                             // Voice note button
                             Surface(
                                 onClick = {
@@ -653,8 +731,9 @@ fun ChatScreen(
                                     val text = draft.trim()
                                     val dest = targetAddress.trim()
                                     if (text.isNotEmpty() && dest.isNotEmpty()) {
-                                        onSend(dest, text, selectedSubId)
-                                        draft = ""
+                                        onSend(dest, outgoingText, selectedSubId)
+                                        editor = TextFieldValue()
+                                        replyQuote = null
                                     }
                                 },
                                 shape = CircleShape,
@@ -680,7 +759,12 @@ fun ChatScreen(
     if (showAttachSheet) {
         ModalBottomSheet(onDismissRequest = { showAttachSheet = false }) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("צרף לשיחה", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("כלים לשיחה", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "תמונות, סרטונים ושמע נשלחים ב-MMS לפי מגבלת הגודל של המפעיל.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     AttachGridItem(Icons.Default.Image, "תמונה") {
                         showAttachSheet = false
@@ -690,9 +774,9 @@ fun ChatScreen(
                         showAttachSheet = false
                         pickVideoLauncher.launch("video/*")
                     }
-                    AttachGridItem(Icons.Default.AttachFile, "קובץ") {
+                    AttachGridItem(Icons.Default.Mic, "שמע") {
                         showAttachSheet = false
-                        pickFileLauncher.launch("*/*")
+                        pickAudioLauncher.launch("audio/*")
                     }
                     AttachGridItem(Icons.Default.LocationOn, "מיקום") {
                         showAttachSheet = false
@@ -711,15 +795,15 @@ fun ChatScreen(
                         showAttachSheet = false
                         showContactAttachDialog = true
                     }
-                    AttachGridItem(Icons.Default.EmojiEmotions, "סטיקרים") {
+                    AttachGridItem(Icons.Default.EmojiEmotions, "אימוג׳ים") {
                         showAttachSheet = false
-                        showStickersSheet = true
+                        showEmojiPicker = true
                     }
                     AttachGridItem(Icons.Default.FlashOn, "תבניות") {
                         showAttachSheet = false
                         showTemplatesSheet = true
                     }
-                    AttachGridItem(Icons.Default.Schedule, "תזמון") {
+                    if (!isGroup) AttachGridItem(Icons.Default.Schedule, "תזמון") {
                         showAttachSheet = false
                         if (draft.isNotBlank() && targetAddress.isNotBlank()) {
                             showScheduleDialog = true
@@ -733,49 +817,136 @@ fun ChatScreen(
         }
     }
 
-    // Stickers & GIF Sheet
-    if (showStickersSheet) {
-        ModalBottomSheet(onDismissRequest = { showStickersSheet = false }) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("סטיקרים ותגובות מהירות", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                stickerPack.chunked(4).forEach { rowItems ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        rowItems.forEach { (emoji, label) ->
-                            Surface(
-                                onClick = {
-                                    val dest = targetAddress.trim()
-                                    if (dest.isNotEmpty()) {
-                                        onSend(dest, "$emoji $label", selectedSubId)
-                                        showStickersSheet = false
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier.width(76.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(emoji, fontSize = 26.sp)
-                                    Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(16.dp))
-            }
+    if (showEmojiPicker) {
+        EmojiPicker(onDismiss = { showEmojiPicker = false }) { emoji ->
+            val start = editor.selection.min
+            val end = editor.selection.max
+            val text = editor.text.replaceRange(start, end, emoji)
+            editor = TextFieldValue(text, TextRange(start + emoji.length))
         }
     }
 
     // Chat Appearance Customizer Sheet
+    if (showChatDetails) {
+        val uriHandler = LocalUriHandler.current
+        val links = remember(messages) {
+            val urlPattern = Regex("""https?://[^\s]+""", RegexOption.IGNORE_CASE)
+            messages.asReversed().asSequence()
+                .filterNot { it.isSpam }
+                .flatMap { message -> urlPattern.findAll(message.body).map { it.value } }
+                .distinct()
+                .toList()
+        }
+        val sharedMedia = remember(messages) {
+            messages.asReversed().filter { !it.isSpam && it.mediaUri != null }
+                .distinctBy { it.mediaUri }
+        }
+        var detailsTab by remember { mutableIntStateOf(0) }
+        val starred = remember(messages, starredMessages) {
+            messages.asReversed().filter { it.id in starredMessages }
+        }
+        ModalBottomSheet(onDismissRequest = { showChatDetails = false }) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(title.ifBlank { address }, style = MaterialTheme.typography.headlineSmall)
+                if (title.isNotBlank() && title != address) {
+                    Text(if (isGroup) address.split(',').joinToString(" • ") else address)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        showChatDetails = false
+                        showAppearanceSheet = true
+                    }) { Text("עיצוב שיחה") }
+                    if (onArchive != null) {
+                        TextButton(onClick = {
+                            showChatDetails = false
+                            onArchive()
+                        }) { Text(if (isArchived) "החזרה מהארכיון" else "העברה לארכיון") }
+                    }
+                    if (onBlock != null && !isGroup) {
+                        TextButton(onClick = {
+                            showChatDetails = false
+                            onBlock()
+                        }) { Text(if (isBlocked) "ביטול חסימה" else "חסימה") }
+                    }
+                }
+                if (onMuteNotifications != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("השתקת התראות SMS")
+                        Switch(checked = notificationsMuted, onCheckedChange = onMuteNotifications)
+                    }
+                }
+                if (!isGroup && !isBlocked && RcsHandoff.composeIntent(context, address, "") != null) {
+                    TextButton(onClick = {
+                        val intent = RcsHandoff.composeIntent(context, address, draft)
+                        runCatching { intent?.let(context::startActivity) }.onFailure {
+                            Toast.makeText(context, "לא ניתן לפתוח את אפליקציית ההודעות", Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("פתח באפליקציית RCS") }
+                }
+                HorizontalDivider()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = detailsTab == 0, onClick = { detailsTab = 0 }, label = { Text("קישורים") })
+                    FilterChip(selected = detailsTab == 1, onClick = { detailsTab = 1 }, label = { Text("מדיה") })
+                    FilterChip(selected = detailsTab == 2, onClick = { detailsTab = 2 }, label = { Text("מסומנות") })
+                }
+                if (detailsTab == 2) {
+                    if (starred.isEmpty()) Text("אין הודעות מסומנות")
+                    else LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                        itemsIndexed(starred, key = { index, message -> "${message.id}_$index" }) { _, message ->
+                            DropdownMenuItem(
+                                text = { Text(message.body.ifBlank { mediaLabel(message.mediaMimeType) }, maxLines = 3) },
+                                trailingIcon = {
+                                    IconButton(onClick = { onToggleStar(message.id) }) {
+                                        Icon(Icons.Default.Star, contentDescription = "הסר סימון")
+                                    }
+                                },
+                                onClick = {
+                                    if (message.mediaUri != null) openMessageMedia(context, message)
+                                    else onCopyMessage(message.body)
+                                }
+                            )
+                        }
+                    }
+                } else if (detailsTab == 1) {
+                    if (sharedMedia.isEmpty()) {
+                        Text("אין מדיה להצגה", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                            itemsIndexed(sharedMedia, key = { _, message -> message.mediaUri.orEmpty() }) { _, message ->
+                                TextButton(onClick = { openMessageMedia(context, message) }) {
+                                    Icon(Icons.Default.AttachFile, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(mediaLabel(message.mediaMimeType))
+                                }
+                            }
+                        }
+                    }
+                } else if (links.isEmpty()) {
+                    Text("אין קישורים להצגה", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                        itemsIndexed(links, key = { _, link -> link }) { _, link ->
+                            TextButton(onClick = {
+                                runCatching { uriHandler.openUri(link) }.onFailure {
+                                    Toast.makeText(context, "לא ניתן לפתוח את הקישור", Toast.LENGTH_SHORT).show()
+                                }
+                            }) {
+                                Text(link, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showAppearanceSheet) {
         ModalBottomSheet(onDismissRequest = { showAppearanceSheet = false }) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -806,7 +977,7 @@ fun ChatScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
-                        BubbleAccent.GOOGLE_BLUE to "כחול Google",
+                        BubbleAccent.GOOGLE_BLUE to "צבע המערכת",
                         BubbleAccent.VIOLET to "סגול",
                         BubbleAccent.EMERALD to "ירוק",
                         BubbleAccent.CORAL to "קורל",
@@ -868,7 +1039,7 @@ fun ChatScreen(
                 templates.forEach { tpl ->
                     Surface(
                         onClick = {
-                            draft = if (draft.isBlank()) tpl.body else "$draft\n${tpl.body}"
+                            editor = TextFieldValue(if (draft.isBlank()) tpl.body else "$draft\n${tpl.body}").let { it.copy(selection = TextRange(it.text.length)) }
                             onUseTemplate(tpl)
                             showTemplatesSheet = false
                         },
@@ -907,8 +1078,9 @@ fun ChatScreen(
                     ).forEach { (mins, label) ->
                         Surface(
                             onClick = {
-                                onSchedule(targetAddress.trim(), draft.trim(), mins, selectedSubId)
-                                draft = ""
+                                onSchedule(targetAddress.trim(), outgoingText, mins, selectedSubId)
+                                editor = TextFieldValue()
+                                replyQuote = null
                                 showScheduleDialog = false
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -989,9 +1161,15 @@ private fun DateDividerPill(timestamp: Long) {
 private fun MessageBubble(
     msg: ChatMessage,
     sims: List<SimInfo>,
+    reactions: List<String>,
+    onReact: ((String) -> Unit)?,
+    onExternalReaction: (() -> Unit)?,
     outgoingColor: Color,
     onCopyOtp: (String) -> Unit,
     onCopyMessage: (String) -> Unit,
+    onReply: () -> Unit,
+    starred: Boolean,
+    onToggleStar: () -> Unit,
     onDeleteMessage: () -> Unit
 ) {
     val isOutgoing = !msg.isIncoming
@@ -1052,6 +1230,23 @@ private fun MessageBubble(
         } else null
     }
 
+    var replyOffset by remember(msg.id) { mutableStateOf(0f) }
+    val currentReply by rememberUpdatedState(onReply)
+    val swipeModifier = if (msg.body.isNotBlank()) Modifier.pointerInput(msg.id) {
+        val threshold = 58.dp.toPx()
+        detectHorizontalDragGestures(
+            onDragCancel = { replyOffset = 0f },
+            onDragEnd = {
+                val reply = kotlin.math.abs(replyOffset) >= threshold
+                replyOffset = 0f
+                if (reply) currentReply()
+            }
+        ) { change, delta ->
+            change.consume()
+            replyOffset = (replyOffset + delta).coerceIn(-threshold * 1.35f, threshold * 1.35f)
+        }
+    } else Modifier
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
@@ -1072,8 +1267,10 @@ private fun MessageBubble(
                 },
                 modifier = Modifier
                     .widthIn(max = 315.dp)
+                    .then(swipeModifier)
+                    .graphicsLayer { translationX = replyOffset }
                     .combinedClickable(
-                        onClick = {},
+                        onClick = { if (msg.mediaUri != null && !msg.isSpam) openMessageMedia(context, msg) },
                         onLongClick = { showBubbleMenu = true }
                     )
             ) {
@@ -1121,7 +1318,7 @@ private fun MessageBubble(
                                 Icon(Icons.Default.AttachFile, null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    msg.mediaMimeType ?: "קובץ מדיה",
+                                    mediaLabel(msg.mediaMimeType),
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
@@ -1236,6 +1433,7 @@ private fun MessageBubble(
                             val icon = when (msg.status) {
                                 MessageStatus.DELIVERED -> Icons.Default.DoneAll
                                 MessageStatus.FAILED -> Icons.Default.ErrorOutline
+                                MessageStatus.PENDING, MessageStatus.SENDING -> Icons.Default.Schedule
                                 else -> Icons.Default.Done
                             }
                             Icon(
@@ -1257,11 +1455,58 @@ private fun MessageBubble(
                 expanded = showBubbleMenu,
                 onDismissRequest = { showBubbleMenu = false }
             ) {
+                if (onReact != null) {
+                    Text("שליחה כתגובת SMS", modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium)
+                    SmsReactions.choices.chunked(3).forEach { choices ->
+                        Row(Modifier.padding(horizontal = 8.dp)) {
+                            choices.forEach { (emoji, label) ->
+                                TextButton(onClick = {
+                                    showBubbleMenu = false
+                                    onReact(emoji)
+                                }) {
+                                    Text("$emoji $label")
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                }
+                if (onReact != null && onExternalReaction != null) {
+                    DropdownMenuItem(
+                        text = { Text("פתח את השיחה באפליקציית RCS") },
+                        onClick = { showBubbleMenu = false; onExternalReaction() }
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(if (starred) "הסר סימון" else "סמן בכוכב") },
+                    leadingIcon = { Icon(if (starred) Icons.Default.Star else Icons.Default.StarBorder, contentDescription = null) },
+                    onClick = { showBubbleMenu = false; onToggleStar() }
+                )
+                if (msg.body.isNotBlank()) {
+                    DropdownMenuItem(
+                        text = { Text("השב בציטוט") },
+                        onClick = { showBubbleMenu = false; onReply() }
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("העתק הודעה") },
                     leadingIcon = { Icon(Icons.Default.ContentCopy, null) },
                     onClick = { showBubbleMenu = false; onCopyMessage(msg.body) }
                 )
+                if (msg.body.isNotBlank()) {
+                    DropdownMenuItem(
+                        text = { Text("שתף טקסט") },
+                        onClick = {
+                            showBubbleMenu = false
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, msg.body)
+                            }
+                            context.startActivity(Intent.createChooser(share, null))
+                        }
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("מחק הודעה", color = MaterialTheme.colorScheme.error) },
                     leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
@@ -1269,6 +1514,43 @@ private fun MessageBubble(
                 )
             }
         }
+        if (reactions.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.padding(top = 4.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer
+            ) {
+                Text(
+                    reactions.joinToString(" "),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+        }
+    }
+}
+
+private fun mediaLabel(mime: String?): String = when (mime?.substringBefore('/')) {
+    "image" -> "תמונה"
+    "video" -> "סרטון"
+    "audio" -> "שמע"
+    else -> "קובץ מדיה"
+}
+
+private fun openMessageMedia(context: Context, message: ChatMessage) {
+    val uri = message.mediaUri?.let(Uri::parse) ?: return
+    if (uri.scheme != "content") {
+        Toast.makeText(context, "הקובץ אינו זמין לפתיחה", Toast.LENGTH_SHORT).show()
+        return
+    }
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, message.mediaMimeType ?: "application/octet-stream")
+            clipData = ClipData.newRawUri("MMS", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+    }.onFailure {
+        Toast.makeText(context, "לא נמצאה אפליקציה לפתיחת המדיה", Toast.LENGTH_SHORT).show()
     }
 }
 

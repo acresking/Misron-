@@ -9,6 +9,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import com.smshive.app.telephony.RcsHandoff
+import android.widget.Toast
+import androidx.compose.material.icons.filled.Bluetooth
 import android.telephony.TelephonyManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -193,9 +196,23 @@ fun ProtocolsScreen(
             // Protocol Status Cards
             ProtocolStatusCard(
                 icon = Icons.Default.CellTower,
-                title = "EMS (Enhanced Messaging Service)",
-                status = "פעיל מובנה",
-                desc = "תמיכה בהודעות ארוכות מרובות חלקים, טקסט מעוצב ואימוג'ים מעל רשת SMS."
+                title = "SMS / MMS",
+                status = "שליחה וקבלה ב-SMS וב-MMS",
+                desc = "אפשר לשלוח טקסט, תגובות טקסט ומדיה גם לאייפון כשהמפעיל תומך בכך."
+            )
+
+            val messagingApp = remember(context) { RcsHandoff.messagingAppIntent(context) }
+            ProtocolStatusCard(
+                icon = Icons.Default.CellTower,
+                title = "RCS",
+                status = if (messagingApp != null) "פתיחה באפליקציית הודעות תואמת" else "נדרשת אפליקציית RCS",
+                desc = "השליחה מתבצעת באפליקציה החיצונית לפי מצב ה-RCS שלה ותמיכת המפעיל והנמען.",
+                actionLabel = if (messagingApp != null) "פתח אפליקציית הודעות" else null,
+                onAction = {
+                    runCatching { messagingApp?.let(context::startActivity) }.onFailure {
+                        Toast.makeText(context, "לא ניתן לפתוח את אפליקציית ההודעות", Toast.LENGTH_SHORT).show()
+                    }
+                }
             )
 
             ProtocolStatusCard(
@@ -218,11 +235,29 @@ fun ProtocolsScreen(
                 desc = "שליחת הודעות חירום בלוויין תלויה בתמיכת אנדרואיד 15+, חומרת המודם ואישור מפעיל סלולרי."
             )
 
+            val beaconLinkIntent = remember(context) {
+                runCatching { context.packageManager.getLaunchIntentForPackage("com.oplus.beaconlink") }.getOrNull()
+            }
+            ProtocolStatusCard(
+                icon = Icons.Default.Bluetooth,
+                title = "BeaconLink / Free Call",
+                status = if (beaconLinkIntent != null) "זמין דרך אפליקציית המכשיר" else "פתיחה דרך הגדרות המכשיר",
+                desc = "שיחות מקומיות במכשירי OnePlus ו-OPPO נתמכים. הפעולה נפתחת מחוץ ל-Misron.",
+                actionLabel = if (beaconLinkIntent != null) "פתח BeaconLink" else "פתח הגדרות רשת",
+                onAction = {
+                    runCatching {
+                        context.startActivity(beaconLinkIntent ?: Intent(Settings.ACTION_WIRELESS_SETTINGS))
+                    }.onFailure {
+                        Toast.makeText(context, "לא ניתן לפתוח את BeaconLink במכשיר הזה", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+
             ProtocolStatusCard(
                 icon = Icons.Default.Security,
                 title = "XMPP / Signal / iMessage",
-                status = "נתמך דרך גשר שרת (Bridge)",
-                desc = "XMPP, Signal ו-iMessage (Apple סגורה לאפל בלבד) דורשים שרת גשר חיצוני כדי לסנכרן הודעות עם אנדרואיד.",
+                status = "טרם משולב ב-Misron",
+                desc = "Hive מסנכרן הודעות עם שרת שהוגדר באפליקציה. iMessage זמין בין מכשירי Apple.",
                 actionLabel = "הגדר גשר שרת (Hive)",
                 onAction = onOpenHive
             )

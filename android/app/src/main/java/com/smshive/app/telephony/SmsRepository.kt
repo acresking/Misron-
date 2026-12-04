@@ -1,5 +1,6 @@
 package com.smshive.app.telephony
 
+import com.smshive.app.data.model.SmsReactions
 import android.Manifest
 import android.app.PendingIntent
 import android.content.ContentValues
@@ -180,7 +181,7 @@ class SmsRepository(
                         threadId = threadId,
                         address = address.ifBlank { "לא ידוע" },
                         contactName = contactName,
-                        snippet = body,
+                        snippet = SmsReactions.preview(body),
                         timestamp = date,
                         unreadCount = 0,
                         subscriptionId = subId,
@@ -248,7 +249,8 @@ class SmsRepository(
 
                     val existing = threads[tid]
                     if (existing == null || dateMs > existing.timestamp) {
-                        val addr = readMmsAddress(mmsId).ifBlank { existing?.address ?: "MMS" }
+                        val addr = meta?.groupMembers?.takeIf { meta.isGroup && it.isNotBlank() }
+                            ?: readMmsAddress(mmsId).ifBlank { existing?.address ?: "MMS" }
                         val (mmsText, mediaUri, _) = readMmsParts(mmsId)
                         val snippet = mmsText.ifBlank { if (mediaUri != null) "📎 הודעת מולטימדיה" else "הודעת MMS" }
                         val contactName = contactsMap[normalizePhoneKey(addr)]?.first ?: existing?.contactName
@@ -449,11 +451,17 @@ class SmsRepository(
                             body = mmsText.ifBlank { if (mediaUri != null) "[הודעת מולטימדיה MMS]" else "[MMS]" },
                             timestamp = timestampMs,
                             isIncoming = isIncoming,
-                            status = if (isIncoming) MessageStatus.RECEIVED else MessageStatus.SENT,
+                            status = when (box) {
+                                Telephony.Mms.MESSAGE_BOX_INBOX -> MessageStatus.RECEIVED
+                                Telephony.Mms.MESSAGE_BOX_FAILED -> MessageStatus.FAILED
+                                Telephony.Mms.MESSAGE_BOX_OUTBOX -> MessageStatus.SENDING
+                                else -> MessageStatus.SENT
+                            },
                             subscriptionId = subId,
                             isMms = true,
                             mediaUri = mediaUri,
-                            mediaMimeType = mimeType
+                            mediaMimeType = mimeType,
+                            mmsProviderId = mmsId
                         )
                     }
                 }
@@ -494,14 +502,16 @@ class SmsRepository(
             context.contentResolver.query(uri, arrayOf("address", "type"), null, null, null)?.use { c ->
                 val idxAddr = c.getColumnIndex("address")
                 val idxType = c.getColumnIndex("type")
+                var recipient = ""
                 while (c.moveToNext()) {
                     val addr = if (idxAddr >= 0) c.getString(idxAddr).orEmpty() else ""
                     val type = if (idxType >= 0) c.getInt(idxType) else 0
-                    if (addr.isNotBlank() && addr != "insert-address-token" && type != 137) {
-                        return@runCatching addr
+                    if (addr.isNotBlank() && addr != "insert-address-token") {
+                        if (type == 137) return@runCatching addr
+                        if (type == 151 && recipient.isEmpty()) recipient = addr
                     }
                 }
-                ""
+                recipient
             } ?: ""
         }.getOrDefault("")
     }
@@ -625,6 +635,17 @@ class SmsRepository(
                     arrayOf(threadId.toString())
                 )
             }
+            runCatching {
+                context.contentResolver.update(
+                    Telephony.Mms.CONTENT_URI,
+                    ContentValues().apply {
+                        put(Telephony.Mms.READ, 1)
+                        put(Telephony.Mms.SEEN, 1)
+                    },
+                    "${Telephony.Mms.THREAD_ID} = ? AND ${Telephony.Mms.READ} != 1",
+                    arrayOf(threadId.toString())
+                )
+            }
         }
     }
 
@@ -637,11 +658,26 @@ class SmsRepository(
                     arrayOf(threadId.toString())
                 )
             }
+            runCatching {
+                context.contentResolver.delete(
+                    Telephony.Mms.CONTENT_URI,
+                    "${Telephony.Mms.THREAD_ID} = ?",
+                    arrayOf(threadId.toString())
+                )
+            }
         }
     }
 
-    suspend fun deleteMessage(messageId: Long) = withContext(Dispatchers.IO) {
-        if (messageId > 0L) {
+    suspend fun deleteMessage(messageId: Long, mmsProviderId: Long? = null) = withContext(Dispatchers.IO) {
+        if (mmsProviderId != null) {
+            runCatching {
+                context.contentResolver.delete(
+                    android.content.ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsProviderId),
+                    null,
+                    null
+                )
+            }
+        } else if (messageId > 0L) {
             runCatching {
                 context.contentResolver.delete(
                     Telephony.Sms.CONTENT_URI,
@@ -743,16 +779,20 @@ class SmsRepository(
             val now = System.currentTimeMillis()
             val title = groupTitle.ifBlank { "קבוצה (${addresses.size})" }
 
-            db.threadMetaDao().upsert(
-                ThreadMetaEntity(
-                    threadId = groupThreadId,
-                    address = membersStr,
-                    isGroup = true,
-                    groupTitle = title,
-                    groupMembers = membersStr,
-                    lastReadAt = now
+            if (db.threadMetaDao().getById(groupThreadId) == null) {
+                db.threadMetaDao().upsert(
+                    ThreadMetaEntity(
+                        threadId = groupThreadId,
+                        address = membersStr,
+                        isGroup = true,
+                        groupTitle = title,
+                        groupMembers = membersStr,
+                        lastReadAt = now
+                    )
                 )
-            )
+            }
+            val accepted = addresses.count { addr -> sendSms(addr, body, subscriptionId).isSuccess }
+            require(accepted > 0) { "לא ניתן לשלוח לאף אחד מחברי הקבוצה" }
             db.localMessageDao().insert(
                 LocalMessageEntity(
                     threadId = groupThreadId,
@@ -763,9 +803,6 @@ class SmsRepository(
                 )
             )
 
-            addresses.forEach { addr ->
-                runCatching { sendSms(addr, body, subscriptionId) }
-            }
             groupThreadId
         }
     }
@@ -774,46 +811,49 @@ class SmsRepository(
         address: String,
         body: String,
         mediaUri: String?,
-        mediaMimeType: String?,
-        subscriptionId: Int = SubscriptionManager.getDefaultSmsSubscriptionId(),
-        isRcs: Boolean = false
-    ): Result<Long> = withContext(Dispatchers.IO) {
-        runCatching {
-            val threadId = getOrCreateThreadId(address)
-            val now = System.currentTimeMillis()
-            db.localMessageDao().insert(
-                LocalMessageEntity(
-                    threadId = threadId,
-                    address = address,
-                    body = body,
-                    timestamp = now,
-                    subscriptionId = subscriptionId,
-                    mediaUri = mediaUri,
-                    mediaMimeType = mediaMimeType,
-                    isRcs = isRcs
-                )
-            )
-            if (body.isNotBlank() && hasSmsPermissions()) {
-                val smsManager = getSmsManager(
-                    if (subscriptionId > 0) subscriptionId else SubscriptionManager.getDefaultSmsSubscriptionId()
-                )
-                runCatching {
-                    val parts = smsManager.divideMessage(body)
-                    if (parts.size <= 1) smsManager.sendTextMessage(address, null, body, null, null)
-                    else smsManager.sendMultipartTextMessage(address, null, parts, null, null)
+        subscriptionId: Int = SubscriptionManager.getDefaultSmsSubscriptionId()
+    ): Result<Long> {
+        if (mediaUri == null) return sendSms(address, body, subscriptionId)
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                require(isDefaultSmsApp()) { "יש להגדיר את Misron כברירת המחדל להודעות כדי לשלוח MMS" }
+                val effectiveSubId = if (SubscriptionManager.isValidSubscriptionId(subscriptionId)) {
+                    subscriptionId
+                } else {
+                    SubscriptionManager.getDefaultSmsSubscriptionId()
                 }
+                enqueueMms(address.split(','), "", body, Uri.parse(mediaUri), effectiveSubId)
             }
-            threadId
         }
+    }
+
+    suspend fun sendGroupMms(addresses: List<String>, title: String, body: String, subId: Int): Result<Long> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val effectiveSubId = if (SubscriptionManager.isValidSubscriptionId(subId)) subId
+                    else SubscriptionManager.getDefaultSmsSubscriptionId()
+                enqueueMms(addresses, title, body, null, effectiveSubId)
+            }
+        }
+
+    private suspend fun enqueueMms(addresses: List<String>, title: String, body: String, media: Uri?, subId: Int): Long {
+        require(isDefaultSmsApp()) { "יש להגדיר את Misron כברירת המחדל להודעות כדי לשלוח MMS" }
+        val recipients = addresses.map { requireNotNull(MmsTransport.mmsPhoneNumber(it)) { "מספר טלפון לא תקין" } }.distinct()
+        if (addresses.size > 1) {
+            require(recipients.size > 1) { "יש לבחור לפחות שני מספרי טלפון שונים" }
+            val groupId = Telephony.Threads.getOrCreateThreadId(context, recipients.toSet())
+            MmsTransport.storeGroup(context.applicationContext as com.smshive.app.SmsHiveApp, groupId, recipients, title)
+        }
+        return MmsTransport(context).send(getSmsManager(subId), subId, recipients, body, media)
     }
 
     private fun getSmsManager(subscriptionId: Int): SmsManager {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val base = context.getSystemService(SmsManager::class.java)
-            if (subscriptionId > 0) base.createForSubscriptionId(subscriptionId) else base
+            if (SubscriptionManager.isValidSubscriptionId(subscriptionId)) base.createForSubscriptionId(subscriptionId) else base
         } else {
             @Suppress("DEPRECATION")
-            if (subscriptionId > 0) SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+            if (SubscriptionManager.isValidSubscriptionId(subscriptionId)) SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
             else SmsManager.getDefault()
         }
     }

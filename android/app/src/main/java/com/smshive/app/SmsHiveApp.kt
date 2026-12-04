@@ -1,6 +1,8 @@
 package com.smshive.app
 
 import android.app.Application
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import com.smshive.app.data.db.AppDatabase
 import com.smshive.app.data.db.MessageTemplateEntity
 import com.smshive.app.data.prefs.AppPreferences
@@ -40,13 +42,21 @@ class SmsHiveApp : Application() {
         hiveSyncManager = HiveSyncManager(this, db, prefs, smsRepository, simRepository)
 
         NotificationHelper.ensureChannels(this)
-        HiveSyncWorker.schedule(this)
+        runCatching { HiveSyncWorker.schedule(this) }.onFailure {
+            Log.w("Misron", "Could not schedule background sync", it)
+        }
 
         appScope.launch {
-            seedDefaultTemplates()
-            val settings = prefs.settings.first()
-            if (settings.hiveEnabled && settings.serverUrl.isNotBlank()) {
-                HiveSyncService.start(this@SmsHiveApp)
+            try {
+                seedDefaultTemplates()
+                val settings = prefs.settings.first()
+                if (settings.hiveEnabled && settings.serverUrl.isNotBlank()) {
+                    HiveSyncService.start(this@SmsHiveApp)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("Misron", "Could not initialize templates or resume sync", error)
             }
         }
     }

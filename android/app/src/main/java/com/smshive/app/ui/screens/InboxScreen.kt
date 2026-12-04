@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
@@ -48,7 +48,6 @@ import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -61,6 +60,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -102,7 +102,6 @@ import com.smshive.app.ui.InboxFilter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 
 private val avatarPalettes = listOf(
     listOf(Color(0xFF1A73E8), Color(0xFF4285F4)),
@@ -114,7 +113,7 @@ private val avatarPalettes = listOf(
 )
 
 fun avatarGradientFor(key: String): Brush {
-    val idx = abs(key.hashCode()) % avatarPalettes.size
+    val idx = Math.floorMod(key.hashCode(), avatarPalettes.size)
     return Brush.linearGradient(avatarPalettes[idx])
 }
 
@@ -148,9 +147,9 @@ fun InboxScreen(
     onFilterChange: (InboxFilter) -> Unit,
     onThreadClick: (ThreadSummary) -> Unit,
     onNewMessageClick: () -> Unit,
-    onNewGroupClick: () -> Unit,
     onVaultClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onStarredClick: () -> Unit,
     onCopyOtp: (String) -> Unit,
     onTogglePin: (ThreadSummary) -> Unit,
     onToggleArchive: (ThreadSummary) -> Unit,
@@ -165,6 +164,7 @@ fun InboxScreen(
 ) {
     val context = LocalContext.current
     var showProfileDialog by remember { mutableStateOf(false) }
+    var showProfileMenu by remember { mutableStateOf(false) }
 
     val totalUnread = remember(threads) {
         threads.filter { !it.isVaulted && !it.isArchived && !it.isSpam && !it.isTrashed }.sumOf { it.unreadCount }
@@ -184,6 +184,7 @@ fun InboxScreen(
             if (t.isVaulted) return@filter false
             val matchesFilter = when (activeFilter) {
                 InboxFilter.ALL -> !t.isTrashed && !t.isArchived && !t.isSpam && !t.isBlocked
+                InboxFilter.GROUPS -> !t.isTrashed && !t.isArchived && !t.isSpam && !t.isBlocked && t.address.contains(',')
                 InboxFilter.UNREAD -> !t.isTrashed && !t.isArchived && !t.isSpam && !t.isBlocked && t.unreadCount > 0
                 InboxFilter.OTP -> !t.isTrashed && !t.isArchived && !t.isSpam && t.detectedOtp != null
                 InboxFilter.ARCHIVED -> !t.isTrashed && t.isArchived
@@ -307,13 +308,7 @@ fun InboxScreen(
                                         )
                                     }
                                 }
-                                IconButton(onClick = onNewGroupClick) {
-                                    Icon(
-                                        Icons.Default.GroupAdd,
-                                        contentDescription = "קבוצה חדשה",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+
                                 IconButton(onClick = onVaultClick) {
                                     Icon(
                                         Icons.Default.Lock,
@@ -321,38 +316,44 @@ fun InboxScreen(
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                IconButton(onClick = onSettingsClick) {
-                                    Icon(
-                                        Icons.Default.Settings,
-                                        contentDescription = "הגדרות",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+
                             }
                             Spacer(Modifier.width(4.dp))
-                            // User Profile Avatar Pill
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary)
-                                    .clickable { showProfileDialog = true },
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.clip(RoundedCornerShape(20.dp))
+                                    .clickable(onClickLabel = "פתח פרופיל") { showProfileMenu = true }
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (userBitmap != null) {
-                                    Image(
-                                        bitmap = userBitmap,
-                                        contentDescription = "פרופיל",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
+                                if (userName.isNotBlank() && searchQuery.isBlank()) {
                                     Text(
-                                        text = userAvatarEmoji.ifBlank { userName.take(1).ifBlank { "מ" } },
-                                        fontSize = 16.sp,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        fontWeight = FontWeight.Bold
+                                        userName, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 62.dp).padding(end = 6.dp),
+                                        style = MaterialTheme.typography.labelMedium
                                     )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (userBitmap != null) {
+                                        Image(
+                                            bitmap = userBitmap,
+                                            contentDescription = "פרופיל",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = userAvatarEmoji.ifBlank { userName.take(1).ifBlank { "מ" } },
+                                            fontSize = 16.sp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -368,7 +369,7 @@ fun InboxScreen(
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     shape = RoundedCornerShape(18.dp),
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("התחל צ'אט", fontWeight = FontWeight.SemiBold) }
+                    text = { Text("הודעה חדשה", fontWeight = FontWeight.SemiBold) }
                 )
             }
         }
@@ -456,6 +457,12 @@ fun InboxScreen(
                     selected = activeFilter == InboxFilter.ALL,
                     onClick = { onFilterChange(InboxFilter.ALL) },
                     label = { Text("הכל") },
+                    colors = chipColors
+                )
+                FilterChip(
+                    selected = activeFilter == InboxFilter.GROUPS,
+                    onClick = { onFilterChange(InboxFilter.GROUPS) },
+                    label = { Text("קבוצות") },
                     colors = chipColors
                 )
                 FilterChip(
@@ -562,12 +569,63 @@ fun InboxScreen(
         }
     }
 
+    if (showProfileMenu) {
+        ModalBottomSheet(onDismissRequest = { showProfileMenu = false }) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        showProfileMenu = false
+                        showProfileDialog = true
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                        Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                            if (userBitmap != null) {
+                                Image(userBitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            } else {
+                                Text(userAvatarEmoji.ifBlank { userName.take(1).ifBlank { "מ" } }, fontSize = 24.sp)
+                            }
+                        }
+                    }
+                    Text(userName.ifBlank { "הפרופיל שלי" }, style = MaterialTheme.typography.titleLarge)
+                }
+                HorizontalDivider()
+                DropdownMenuItem(text = { Text("הגדרות") }, onClick = {
+                    showProfileMenu = false
+                    onSettingsClick()
+                })
+                DropdownMenuItem(text = { Text("הודעות מסומנות בכוכב") }, onClick = {
+                    showProfileMenu = false
+                    onStarredClick()
+                })
+                DropdownMenuItem(text = { Text("ארכיון") }, onClick = {
+                    showProfileMenu = false
+                    onFilterChange(InboxFilter.ARCHIVED)
+                })
+                DropdownMenuItem(text = { Text("ספאם וחסומים") }, onClick = {
+                    showProfileMenu = false
+                    onFilterChange(InboxFilter.SPAM)
+                })
+            }
+        }
+    }
+
     if (showProfileDialog) {
         var nameInput by remember(userName) { mutableStateOf(userName) }
         var emojiInput by remember(userAvatarEmoji) { mutableStateOf(userAvatarEmoji) }
         var photoInput by remember(userPhotoUri) { mutableStateOf(userPhotoUri) }
-        val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-            if (uri != null) photoInput = uri.toString()
+        val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) {
+                val retained = runCatching {
+                    context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }.isSuccess
+                if (retained) photoInput = uri.toString()
+            }
         }
 
         AlertDialog(
@@ -599,7 +657,7 @@ fun InboxScreen(
                         }
                     }
                     OutlinedButton(
-                        onClick = { photoPicker.launch("image/*") },
+                        onClick = { photoPicker.launch(arrayOf("image/*")) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(if (photoInput.isNotBlank()) "תמונה נבחרה (לחץ להחלפה)" else "בחר תמונת פרופיל מהגלריה")

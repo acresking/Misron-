@@ -13,8 +13,8 @@ android {
         applicationId = "com.smshive.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10001
-        versionName = "1.0.0"
+        versionCode = 10008
+        versionName = "1.0.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -29,7 +29,7 @@ android {
             )
         }
         debug {
-            applicationIdSuffix = ".debug"
+            applicationIdSuffix = providers.gradleProperty("misronDebugSuffix").orElse(".debug").get()
             isMinifyEnabled = false
         }
     }
@@ -58,6 +58,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.fragment:fragment:1.8.5")
 
     // Compose Material 3 & Icons
     implementation("androidx.compose.ui:ui")
@@ -78,6 +79,9 @@ dependencies {
     // WorkManager & Coroutines
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // MMS PDU composition and provider persistence. Android performs the carrier transfer.
+    implementation("com.klinkerapps:android-smsmms:5.2.6")
 
     // Networking (OkHttp for REST + WebSocket)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

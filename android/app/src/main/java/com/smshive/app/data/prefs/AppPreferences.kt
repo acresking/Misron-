@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -28,7 +29,6 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val chatWallpaper: ChatWallpaper = ChatWallpaper.DEFAULT,
     val bubbleAccent: BubbleAccent = BubbleAccent.GOOGLE_BLUE,
-    val rcsEnabled: Boolean = true,
     val userName: String = "",
     val userAvatarEmoji: String = "😎",
     val userPhotoUri: String = "",
@@ -55,7 +55,6 @@ class AppPreferences(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val CHAT_WALLPAPER = stringPreferencesKey("chat_wallpaper")
         val BUBBLE_ACCENT = stringPreferencesKey("bubble_accent")
-        val RCS_ENABLED = booleanPreferencesKey("rcs_enabled")
         val USER_NAME = stringPreferencesKey("user_name")
         val USER_AVATAR_EMOJI = stringPreferencesKey("user_avatar_emoji")
         val USER_PHOTO_URI = stringPreferencesKey("user_photo_uri")
@@ -92,7 +91,6 @@ class AppPreferences(private val context: Context) {
             themeMode = theme,
             chatWallpaper = wallpaper,
             bubbleAccent = accent,
-            rcsEnabled = prefs[Keys.RCS_ENABLED] ?: true,
             userName = prefs[Keys.USER_NAME] ?: "",
             userAvatarEmoji = prefs[Keys.USER_AVATAR_EMOJI] ?: "😎",
             userPhotoUri = prefs[Keys.USER_PHOTO_URI] ?: "",
@@ -133,15 +131,40 @@ class AppPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
-    suspend fun setChatAppearance(wallpaper: ChatWallpaper, accent: BubbleAccent) {
+    fun chatAppearance(threadId: Long): Flow<Pair<ChatWallpaper, BubbleAccent>?> = context.dataStore.data.map { prefs ->
+        val wallpaper = prefs[stringPreferencesKey("chat_wallpaper_$threadId")] ?: return@map null
+        val accent = prefs[stringPreferencesKey("bubble_accent_$threadId")] ?: return@map null
+        runCatching { ChatWallpaper.valueOf(wallpaper) to BubbleAccent.valueOf(accent) }.getOrNull()
+    }
+
+    suspend fun setChatAppearance(threadId: Long, wallpaper: ChatWallpaper, accent: BubbleAccent) {
         context.dataStore.edit {
-            it[Keys.CHAT_WALLPAPER] = wallpaper.name
-            it[Keys.BUBBLE_ACCENT] = accent.name
+            it[stringPreferencesKey("chat_wallpaper_$threadId")] = wallpaper.name
+            it[stringPreferencesKey("bubble_accent_$threadId")] = accent.name
         }
     }
 
-    suspend fun setRcsEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.RCS_ENABLED] = enabled }
+    fun starredMessages(threadId: Long): Flow<Set<Long>> = context.dataStore.data.map { prefs ->
+        prefs[stringSetPreferencesKey("starred_messages_$threadId")].orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+    }
+
+    fun starredIndex(): Flow<Map<Long, Set<Long>>> = context.dataStore.data.map { prefs ->
+        prefs.asMap().entries.mapNotNull { (key, value) ->
+            val threadId = key.name.takeIf { it.startsWith("starred_messages_") }
+                ?.removePrefix("starred_messages_")?.toLongOrNull() ?: return@mapNotNull null
+            val ids = (value as? Set<*>)?.mapNotNull { (it as? String)?.toLongOrNull() }.orEmpty().toSet()
+            if (ids.isEmpty()) null else threadId to ids
+        }.toMap()
+    }
+
+    suspend fun toggleStarredMessage(threadId: Long, messageId: Long) {
+        val key = stringSetPreferencesKey("starred_messages_$threadId")
+        val value = messageId.toString()
+        context.dataStore.edit { prefs ->
+            val previous = prefs[key].orEmpty()
+            val updated = if (value in previous) previous - value else previous + value
+            if (updated.isEmpty()) prefs.remove(key) else prefs[key] = updated
+        }
     }
 
     suspend fun setUserProfile(name: String, avatarEmoji: String, photoUri: String) {

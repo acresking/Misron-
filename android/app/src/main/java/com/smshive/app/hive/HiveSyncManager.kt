@@ -8,6 +8,7 @@ import com.smshive.app.data.prefs.AppSettings
 import com.smshive.app.security.HiveCrypto
 import com.smshive.app.telephony.SimRepository
 import com.smshive.app.telephony.SmsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -66,13 +67,22 @@ class HiveSyncManager(
 
     fun connectIfEnabled() {
         scope.launch {
-            val settings = prefs.settings.first()
-            if (!settings.hiveEnabled || settings.serverUrl.isBlank()) {
-                disconnect()
-                return@launch
+            try {
+                val settings = prefs.settings.first()
+                if (!settings.hiveEnabled || settings.serverUrl.isBlank()) {
+                    disconnect()
+                    return@launch
+                }
+                val deviceId = prefs.ensureDeviceId()
+                connectInternal(settings.copy(deviceId = deviceId))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _state.value = _state.value.copy(
+                    status = HiveConnectionStatus.ERROR,
+                    lastError = "לא ניתן להתחבר לשרת Hive. בדוק את כתובת השרת והגדרות החיבור."
+                )
             }
-            val deviceId = prefs.ensureDeviceId()
-            connectInternal(settings.copy(deviceId = deviceId))
         }
     }
 

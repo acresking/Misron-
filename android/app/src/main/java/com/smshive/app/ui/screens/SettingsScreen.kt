@@ -72,7 +72,6 @@ fun SettingsScreen(
     onOpenHive: () -> Unit,
     onOpenProtocols: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
-    onRcsChange: (Boolean) -> Unit,
     onOtpChange: (autoDetect: Boolean, autoCopy: Boolean) -> Unit,
     onSpamShieldChange: (Boolean) -> Unit,
     onAddSpamRule: (pattern: String, isSender: Boolean) -> Unit,
@@ -150,21 +149,11 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("פרוטוקולים, רכב ומילוי אוטומטי", fontWeight = FontWeight.Bold)
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("מצב RCS / צ'אט עשיר", fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "מדיה, הקלטות, סטיקרים ונפח מורחב עם גיבוי SMS",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(checked = settings.rcsEnabled, onCheckedChange = onRcsChange)
-                    }
+                    Text(
+                        "הודעות טקסט נשלחות ב-SMS. פרטי התאימות לאייפון מופיעים במסך הפרוטוקולים.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     OutlinedButton(
                         onClick = {

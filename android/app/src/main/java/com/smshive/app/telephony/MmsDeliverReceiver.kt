@@ -4,8 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
-import com.smshive.app.SmsHiveApp
-import com.smshive.app.notifications.NotificationHelper
+import android.telephony.SubscriptionManager
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -13,30 +13,17 @@ import kotlinx.coroutines.launch
 class MmsDeliverReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION) return
-
+        val bytes = intent.getByteArrayExtra("data") ?: return
+        val subscription = intent.getIntExtra(
+            SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
+            intent.getIntExtra("subscription", SubscriptionManager.getDefaultSmsSubscriptionId())
+        )
         val pending = goAsync()
-        val app = context.applicationContext as SmsHiveApp
-        val pduData = intent.getByteArrayExtra("data")
-        val subId = intent.getIntExtra("subscription", -1)
-
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                // Notify user of incoming MMS & forward metadata event to Hive server
-                NotificationHelper.showIncomingMessage(
-                    context = context,
-                    threadId = -1L,
-                    senderTitle = "הודעת MMS חדשה",
-                    body = "התקבלה הודעת מולטימדיה (${pduData?.size ?: 0} bytes)",
-                    otpCode = null,
-                    isVaulted = false
-                )
-                app.hiveSyncManager.publishSmsEvent(
-                    eventType = "mms.incoming",
-                    address = "MMS",
-                    body = "[MMS WAP Push: ${pduData?.size ?: 0} bytes]",
-                    timestamp = System.currentTimeMillis(),
-                    subscriptionId = subId
-                )
+                MmsTransport(context).downloadNotification(bytes, subscription)
+            } catch (error: Exception) {
+                Log.w("MisronMms", "Could not request carrier MMS download", error)
             } finally {
                 pending.finish()
             }

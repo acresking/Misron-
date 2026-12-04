@@ -1,5 +1,6 @@
 package com.smshive.app.telephony
 
+import com.smshive.app.data.model.SmsReactions
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -67,7 +68,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                             context = context,
                             threadId = threadId,
                             senderTitle = title,
-                            body = body,
+                            body = SmsReactions.preview(body),
                             otpCode = otp,
                             isVaulted = isVaulted
                         )
